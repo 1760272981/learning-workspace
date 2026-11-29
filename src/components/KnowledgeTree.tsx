@@ -145,7 +145,11 @@ function FruitNode({ x, y, concept, status, isActive, onClick, index }: {
   const reduced = useReducedMotion()
   const colors = status ? STATUS_COLORS[status] : KIND_COLORS[concept.kind]
   const gradId = `fruit-${concept.id}`
-  const label = concept.title.length > 10 ? concept.title.slice(0, 10) + '…' : concept.title
+  const characters = Array.from(concept.title)
+  const labelLines = Array.from({ length: Math.min(3, Math.ceil(characters.length / 12)) }, (_, i) => {
+    const line = characters.slice(i * 12, (i + 1) * 12).join('')
+    return i === 2 && characters.length > 36 ? `${line}…` : line
+  })
   const verified = (concept.verifications || []).length
 
   return (
@@ -219,7 +223,7 @@ function FruitNode({ x, y, concept, status, isActive, onClick, index }: {
 
       {/* 标题 */}
       <text x={x} y={y + 43} textAnchor="middle" fill="#123524" fontSize="12.5" fontWeight="700" fontFamily="inherit" stroke="rgba(255,255,255,0.9)" strokeWidth="3.5" paintOrder="stroke">
-        {label}
+        {labelLines.map((line, i) => <tspan key={i} x={x} dy={i ? 14 : 0}>{line}</tspan>)}
       </text>
     </motion.g>
   )

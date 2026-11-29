@@ -1,0 +1,17 @@
+{
+  "project": "learning-workspace",
+  "output_ref": "docs/forum-post-draft.md#发布前-checklist",
+  "title": "参赛提交漏哪几项硬项会直接无效或取消获奖资格？",
+  "kind": "fact",
+  "judging": "负责人即将在 2026-11-30 18:00 前发布作品帖并提交，需逐条判断哪些硬项漏不得",
+  "evidence": "官方赛题页原文（2026-11-25 真实浏览器读取，快照存 evidence/tianchi-rules-snapshot.md）：①所有参赛成员须在初赛截止前完成天池实名认证+阿里云大学生认证，否则取消获奖资格；②作品链接须为 Qoder Sites 部署并公开访问的地址，原则上不接受本地文件、压缩包（GitHub 仓库链接只能作补充，本地壳作主链接需联系官方运营）；③帖子必含五部分（自我介绍/一句话/为什么做/怎么用≤5步/用Qoder过程多截图）+作品链接，开发与部署均由 Qoder 完成并说明过程；④报名与提交结果均截止 11-30 18:00。不懂会漏检：把仓库链接当主作品链接、漏成员认证、帖缺部分。",
+  "consequence": "漏认证=入围也取消获奖资格；主链接不合规=提交可能无效；帖缺部分=初筛不合格",
+  "verify_action": "打开官方赛题页对照发布前 checklist 逐条勾：每位成员两项认证／沙箱公开地址作主链接／帖五部分+过程截图／未登录窗口重点三个链接／11-30 18:00 前发布",
+  "sources": [
+    {
+      "title": "2026 Qoder 高校创造力大赛赛题页（官方规则原文）",
+      "url": "https://tianchi.aliyun.com/competition/entrance/532536/introduction"
+    }
+  ],
+  "branch": "发布与验收"
+}

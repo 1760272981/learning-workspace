@@ -35,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   payload_too_large: '请求内容过大，已被拒绝。',
   concept_not_found: '这条知识不存在，或不属于当前账号。',
   event_not_found: '这条项目更新不存在，或不属于当前账号。',
+  concept_not_linked: '这颗果子没有关联到这条项目记录，暂不能提问。',
   invalid_question: '问题不能为空，且不超过 2000 字。',
   question_not_found: '这条提问不存在，请刷新后重试。',
   agent_busy: 'Agent 正在回答另一条问题，请等这一轮完成。',
@@ -241,20 +242,20 @@ export async function bindProjectAgent(eventId: string, provider: string, model:
   }, true)
 }
 
-export async function retryQuestion(eventId: string, questionId: string): Promise<void> {
+export async function retryQuestion(eventId: string, questionId: string, conceptId?: string): Promise<void> {
   await requestJson(`${API_PATH}/chat/retry`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ event_id: eventId, question_id: questionId }),
+    body: JSON.stringify({ event_id: eventId, question_id: questionId, concept_id: conceptId }),
     signal: AbortSignal.timeout(15000),
   }, true)
 }
 
-export async function askQuestion(eventId: string, question: string): Promise<string> {
+export async function askQuestion(eventId: string, question: string, conceptId?: string): Promise<string> {
   const result = await requestJson(`${API_PATH}/ask`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ event_id: eventId, question }),
+    body: JSON.stringify({ event_id: eventId, question, concept_id: conceptId }),
     signal: AbortSignal.timeout(15000),
   }, true) as { ok?: unknown, question_id?: unknown }
   if (result?.ok !== true || typeof result.question_id !== 'string' || !result.question_id) {
@@ -263,8 +264,10 @@ export async function askQuestion(eventId: string, question: string): Promise<st
   return result.question_id
 }
 
-export async function fetchChat(eventId: string): Promise<ChatThread> {
-  const data = await requestJson(`${API_PATH}/chat?event_id=${encodeURIComponent(eventId)}`, { signal: AbortSignal.timeout(4000) }) as { ok?: unknown, messages?: unknown, agent?: ChatThread['agent'], providers?: ChatThread['providers'] }
+export async function fetchChat(eventId: string, conceptId?: string): Promise<ChatThread> {
+  const params = new URLSearchParams({ event_id: eventId })
+  if (conceptId) params.set('concept_id', conceptId)
+  const data = await requestJson(`${API_PATH}/chat?${params}`, { signal: AbortSignal.timeout(4000) }) as { ok?: unknown, messages?: unknown, agent?: ChatThread['agent'], providers?: ChatThread['providers'] }
   if (data?.ok !== true || (data.agent !== null && (typeof data.agent?.name !== 'string' || typeof data.agent.busy !== 'boolean')) || !Array.isArray(data.messages) || data.messages.some((m) => {
     const row = m as Partial<ChatMessage> | null
     return !row || typeof row.id !== 'string' || (row.role !== 'user' && row.role !== 'agent')

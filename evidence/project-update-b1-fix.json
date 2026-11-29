@@ -1,0 +1,33 @@
+{
+  "project": "learning-workspace",
+  "task_id": "mcp-config-guard",
+  "run_id": "run-2026-11-26-1",
+  "task_title": "修复 MCP 云配置静默回落本地（审查 B1）",
+  "source_revision": {
+    "type": "workspace-snapshot",
+    "base": "e385f9c",
+    "ref": "ws-2026-11-26-b1fix",
+    "diff_sha256": "0bcfa61c7ed064c5332ece6049e03f82bb647ad701bbe418ad93b9c3cd322fd4"
+  },
+  "agent_report": "mcp/server.ts 新增 cloudRoute() 与统一配置错误回执：配置了 LW_API_BASE 但缺 LW_USER_TOKEN/LW_WRITE_KEY 时，三个工具（submit_learning_block / submit_project_update / read_project_updates）都返回 failed(cloud_credentials_missing)，不再静默写本地文件。新增回归测试 scripts/test-mcp-config.ts（4 项）与 npm 脚本 test:mcp-config。自报：修复完成、本地测试通过。注意：工作区同时包含项目事件功能的未提交改动；diff 指纹覆盖已跟踪文件的修改，新增未跟踪文件在 changes 中列名。",
+  "changes": [
+    { "target": "mcp/server.ts", "summary": "三工具统一 cloudRoute() 路由；缺凭证明确报错，禁止静默回落本地", "kind": "code", "sync": "updated" },
+    { "target": "scripts/test-mcp-config.ts", "summary": "新增回归：三工具缺凭证报错 + 本地数据文件不被静默创建（新文件，未跟踪）", "kind": "code", "sync": "updated" },
+    { "target": "package.json", "summary": "新增 test:mcp-config 脚本", "kind": "config", "sync": "updated" },
+    { "target": "scripts/submit-update.ts", "summary": "新增项目更新提交助手（收尾用，脚本直连 stdio，新文件，未跟踪）", "kind": "code", "sync": "updated" }
+  ],
+  "decisions": [
+    { "decision": "缺凭证=明确失败，不回落本地", "reason": "静默回落会让 agent 报成功而云端树上没有记录，破坏信任（GPT-6 Pro 审查包 09 B1）" }
+  ],
+  "verifications": [
+    { "item": "npm run test:mcp-config", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "Node v24.19.0 / Windows 10.0.26100 / 临时数据文件", "scope": "三工具缺凭证报错 + 本地文件未创建，共 4 项", "evidence": "MCP CONFIG GUARD ALL PASS，EXIT=0（本会话真实运行）" },
+    { "item": "npm run test:mcp（回归）", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "Node v24.19.0 / Windows 10.0.26100", "scope": "学习点 MCP 21 项自测", "evidence": "ALL PASS，EXIT=0（修复后复跑）" },
+    { "item": "Qoder 连接器实连提交", "status": "unverified", "evidence": "本会话未加载 learning-workspace 连接器；本次收尾为 scripts/submit-update.ts 脚本直连真实 MCP stdio 服务" },
+    { "item": "云端真实提交与读回", "status": "unverified", "evidence": "lw_events 尚未做云端迁移；云端路径目前仅 fetch mock 契约测试" }
+  ],
+  "risks": [
+    { "text": "本机既有连接器配置（LW_API_BASE 非空 + LW_WRITE_KEY 空）在修复后会明确报配置错误，需用户补密钥或移除 LW_API_BASE 改本地模式", "kind": "risk" },
+    { "text": "Skill 自动触发未实测，本次为任务结束后手动收尾", "kind": "unknown" }
+  ],
+  "learning_candidates": []
+}

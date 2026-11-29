@@ -1,17 +1,47 @@
+const probeSection = document.querySelector('#probe')
 const button = document.querySelector('#ask')
 const status = document.querySelector('#status')
 const history = document.querySelector('#history')
+const workspaceSection = document.querySelector('#workspace')
+const workspaceStatus = document.querySelector('#workspace-status')
+const iframe = document.querySelector('#workspace-frame')
 const pending = new Map()
 let sequence = 0
 let step = 0
 let conversation
+let mode
 let closed = false
+let initialized = false
+let serverTools = false
 let ready = false
 let busy = false
 let checkPending
 let poll
+let lastToolResult
+let workspaceOrigin
+let workspaceNonce
+let frameTimer
+let framePort
+let childReady = false
+let workspaceConversation
+let workspaceCanAsk = true
+let workspaceReadOnlyReason = ''
+let hostCapabilities
+let workspaceDesktopState
+let workspacePendingQuestion
+let workspacePendingRequestId
+let workspaceNavigationSessionId
+let sendPending = false
+const creationBootstrap = '这是一个专用问答会话。请只回复“就绪”，不执行工具、不读取或修改文件，也不改任何设置。'
+const seenRequestIds = new Set()
+const framePathPattern = /^\/desktop\/([a-f0-9]{48})\/$/
+const workspaceOriginPattern = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/
+const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const sessionPattern = /^[a-zA-Z0-9_-]{1,128}$/
 const send = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*')
 const tell = (text) => { status.textContent = text }
+const tellWorkspace = (text) => { workspaceStatus.textContent = text; workspaceStatus.hidden = !text }
+
 function request(method, params, timeout = 9000) {
   const id = `workspace-${++sequence}`
   return new Promise((resolve, reject) => {
@@ -30,12 +60,19 @@ function receive(event) {
     pending.delete(id)
     if (error) task.reject(new Error(String(error.message || '宿主拒绝请求').slice(0, 180)))
     else task.resolve(result)
+  } else if (method === 'ui/notifications/tool-result') {
+    lastToolResult = event.data.params
+    if (initialized) applyToolResult(lastToolResult)
   } else if (method === 'ping') send({ id, result: {} })
   else if (method === 'ui/resource-teardown') { send({ id, result: {} }); dispose() }
 }
 function dispose() {
   closed = true
   clearTimeout(poll)
+  clearTimeout(frameTimer)
+  iframe.removeEventListener('load', connectWorkspace)
+  closeFramePort()
+  workspaceNonce = undefined
   window.removeEventListener('message', receive)
   for (const task of pending.values()) { clearTimeout(task.timer); task.reject(new Error('页面已关闭')) }
   pending.clear()
@@ -52,6 +89,262 @@ function line(label, text, group) {
   p.append(name, text)
   group.append(p)
 }
+function updateProbeControls() {
+  button.disabled = !ready || busy || step >= 2
+  button.textContent = step === 0 ? '发送首问' : step === 1 ? '在同一会话追问' : '已完成两轮'
+}
+function showProbe() {
+  mode = 'synthetic'
+  probeSection.hidden = false
+  workspaceSection.hidden = true
+  updateProbeControls()
+  tell(ready ? '宿主已连接；只有点发送才会提交问题。' : '此视图未声明宿主投递或 MCP 工具能力，无法开始测试。')
+}
+function applyToolResult(result) {
+  if (mode) return
+  const data = result?.structuredContent
+  if (result?.isError) tellWorkspace(result.content?.[0]?.text || '宿主工具返回失败。')
+  else if (data?.mode === 'synthetic') showProbe()
+  else if (data?.mode === 'workspace') {
+    if (data.conversation !== undefined && !uuidPattern.test(data.conversation ?? '')) {
+      tellWorkspace('宿主返回的问答绑定无效；没有打开 Workspace。')
+      return
+    }
+    workspaceConversation = data.conversation
+    workspaceCanAsk = data.canAsk !== false
+    workspaceReadOnlyReason = workspaceCanAsk ? '' : (typeof data.readOnlyReason === 'string' ? data.readOnlyReason.slice(0, 180) : '当前会话仅可阅读历史。')
+    workspaceDesktopState = data.desktopState && typeof data.desktopState.state === 'string'
+      ? data.desktopState.state.slice(0, 40) : undefined
+    workspacePendingRequestId = uuidPattern.test(data.desktopState?.requestId ?? '') ? data.desktopState.requestId : undefined
+    workspacePendingQuestion = typeof data.desktopState?.question === 'string' && data.desktopState.question.trim()
+      && data.desktopState.question.length <= 2000 ? data.desktopState.question : undefined
+    workspaceNavigationSessionId = sessionPattern.test(data.navigationSessionId ?? '') ? data.navigationSessionId : undefined
+    mode = 'workspace'
+    void openWorkspace(data.workspaceOrigin)
+    if (workspaceNavigationSessionId) void openCreatedSession(workspaceNavigationSessionId)
+  }
+}
+async function openWorkspace(origin) {
+  if (!serverTools) { tellWorkspace('此视图未声明 MCP 工具能力，无法打开本机 Workspace。'); return }
+  const port = typeof origin === 'string' && origin.match(workspaceOriginPattern)?.[1]
+  if (!port || Number(port) > 65535) { tellWorkspace('本机 Workspace 来源无效。'); return }
+  tellWorkspace('正在打开本机 Workspace…')
+  try {
+    const { path } = await tool('open_workspace_frame')
+    if (closed) return
+    const nonce = typeof path === 'string' && path.match(framePathPattern)?.[1]
+    if (!nonce) throw new Error('无效桌面路径')
+    workspaceOrigin = origin
+    workspaceNonce = nonce
+    waitForWorkspace()
+    iframe.addEventListener('load', connectWorkspace)
+    iframe.src = `${workspaceOrigin}${path}`
+    iframe.hidden = false
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.replace(/[a-f0-9]{48}/gi, '[已隐藏]').slice(0, 140) : '宿主未提供原因。'
+    if (!closed) tellWorkspace(`无法打开本机 Workspace 桌面页面：${detail}`)
+  }
+}
+function canCreateB1Session() {
+  const message = hostCapabilities?.experimental?.['qoder/message']
+  return Boolean(ready && serverTools && message?.sessionReceipt && message?.background
+    && Array.isArray(message.permissionModes) && message.permissionModes.includes('acceptEdits')
+    && hostCapabilities?.openLinks && hostCapabilities?.experimental?.['qoder/chatOpen']?.threadApp)
+}
+async function openCreatedSession(sessionId) {
+  if (!hostCapabilities?.openLinks || !hostCapabilities?.experimental?.['qoder/chatOpen']?.threadApp) {
+    tellWorkspace('宿主不支持自动打开已创建会话；请在 Qoder 会话列表核对，不要重复创建。')
+    return
+  }
+  try {
+    const result = await request('ui/open-link', {
+      url: `qoder-cn://chat/open?sessionId=${encodeURIComponent(sessionId)}&threadApp=open_b1_teaching`,
+    })
+    if (result?.isError) tellWorkspace('宿主没有打开已创建会话；请核对会话列表，不要重复创建。')
+  } catch {
+    tellWorkspace('无法确认是否打开已创建会话；请核对宿主，不要重复创建或重发。')
+  }
+}
+function waitForWorkspace() {
+  clearTimeout(frameTimer)
+  tellWorkspace('正在打开本机 Workspace…')
+  frameTimer = setTimeout(() => tellWorkspace('没有收到 Workspace 连接确认；请检查本机 Workspace 是否可从桌面视图打开。'), 10000)
+}
+function closeFramePort() {
+  if (framePort) {
+    framePort.onmessage = null
+    framePort.close()
+    framePort = undefined
+  }
+  childReady = false
+}
+function connectWorkspace() {
+  if (closed || !workspaceNonce) return
+  closeFramePort()
+  waitForWorkspace()
+  const child = iframe.contentWindow
+  if (!child) return
+  let channel
+  try {
+    channel = new MessageChannel()
+    const { port1, port2 } = channel
+    framePort = port1
+    port1.onmessage = ({ data }) => {
+      if (!closed && port1 === framePort) receiveWorkspace(port1, data)
+    }
+    // The parent may have an opaque origin. Only the pinned child can receive this port.
+    child.postMessage({ type: 'lw.desktop.connect', nonce: workspaceNonce }, workspaceOrigin, [port2])
+  } catch {
+    channel?.port2.close()
+    closeFramePort()
+    clearTimeout(frameTimer)
+    tellWorkspace('无法建立 Workspace 桌面连接。')
+  }
+}
+function postToWorkspace(port, data) {
+  if (!closed && port === framePort) port.postMessage(data)
+}
+function receiveWorkspace(port, data) {
+  if (data?.type === 'lw.desktop.hello') {
+    clearTimeout(frameTimer)
+    childReady = ready && workspaceCanAsk
+    tellWorkspace(childReady ? '' : workspaceReadOnlyReason || '此视图未声明宿主投递能力，不能发送桌面问答。')
+    postToWorkspace(port, childReady ? { type: 'lw.desktop.ready' } : {
+      type: 'lw.desktop.unavailable', message: workspaceReadOnlyReason || '此视图未声明宿主投递能力，不能发送桌面问答。',
+    })
+    if (childReady && (workspaceDesktopState === 'awaiting_model' || workspaceDesktopState === 'ready_to_send')
+      && workspacePendingRequestId && workspacePendingQuestion) {
+      postToWorkspace(port, {
+        type: 'lw.desktop.state', state: workspaceDesktopState, requestId: workspacePendingRequestId,
+        question: workspacePendingQuestion,
+        message: workspaceDesktopState === 'awaiting_model'
+          ? '专用会话已创建。请先在 Qoder 原生选择 Hunger G，再回来投递这一条首问。'
+          : '原生模型已由你确认；现在只投递这一条待发首问。',
+      })
+    }
+  } else if (data?.type === 'lw.desktop.ask') void askWorkspace(port, data)
+}
+async function askWorkspace(port, { requestId, eventId, conceptId, question, confirmNativeModel }) {
+  if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 || seenRequestIds.has(requestId)) return
+  seenRequestIds.add(requestId)
+  let questionId
+  const delivery = (state, message) => postToWorkspace(port, {
+    type: 'lw.desktop.delivery', requestId, state, ...(questionId ? { questionId } : {}), ...(message ? { message } : {}),
+  })
+  if (!workspaceCanAsk) { delivery('rejected', workspaceReadOnlyReason || '当前会话仅可阅读历史。'); return }
+  if (!childReady || closed) { delivery('rejected', '桌面投递尚未就绪。'); return }
+  if (sendPending) { delivery('rejected', '上一问仍在投递；不会发送重叠请求。'); return }
+  const text = typeof question === 'string' ? question.trim() : ''
+  if (typeof eventId !== 'string' || !uuidPattern.test(eventId) || typeof conceptId !== 'string' || !uuidPattern.test(conceptId)
+    || !text || text.length > 2000) {
+    delivery('rejected', '问题或果子范围无效。')
+    return
+  }
+  if (workspaceDesktopState === 'creating' || workspaceDesktopState === 'creating_unknown'
+    || workspaceDesktopState === 'delivery_unknown' || workspaceDesktopState === 'save_unknown') {
+    delivery('rejected', workspaceReadOnlyReason || '创建或投递状态尚未确认；不能重建或重发。')
+    return
+  }
+  if (workspaceDesktopState === 'unbound') {
+    if (!canCreateB1Session()) {
+      delivery('rejected', '宿主未声明安全创建回执、后台保留、原生询问和准确跳转能力；没有创建占位，也没有发送 B1 问题。')
+      return
+    }
+    sendPending = true
+    try {
+      const began = await tool('begin_b1_desktop_creation', { requestId, eventId, conceptId, question: text })
+      if (began?.shouldCreate !== true || !uuidPattern.test(began?.conversation ?? '')) {
+        delivery('rejected', '本次创建没有取得唯一宿主投递许可；不会发送，也不会自动重试。')
+        return
+      }
+      workspaceConversation = began.conversation
+      delivery('creating', '正在创建一条独立专用会话；B1 问题尚未投递。')
+      let receipt
+      try {
+        receipt = await request('ui/message', {
+          role: 'user', content: [{ type: 'text', text: creationBootstrap }],
+          _meta: { 'qoder/message': { target: 'new', send: true, background: true, permissionMode: 'acceptEdits' } },
+        }, 120000)
+      } catch {
+        await tool('update_b1_desktop_creation', { requestId, outcome: 'unknown' }).catch(() => {})
+        delivery('unconfirmed', '无法确认专用会话是否创建；请核对宿主，不能重建或重发。')
+        return
+      }
+      const createdSessionId = receipt?._meta?.['qoder/message']?.sessionId
+      if (receipt?.isError || !sessionPattern.test(createdSessionId ?? '')) {
+        await tool('update_b1_desktop_creation', { requestId, outcome: 'unknown' }).catch(() => {})
+        delivery('unconfirmed', '宿主没有返回可信新会话回执；创建结果已锁定，不能重建或重发。')
+        return
+      }
+      try {
+        await tool('update_b1_desktop_creation', { requestId, outcome: 'receipt', sessionId: createdSessionId })
+      } catch {
+        await tool('update_b1_desktop_creation', { requestId, outcome: 'unknown' }).catch(() => {})
+        delivery('unconfirmed', '新会话回执未能持久保存；没有投递 B1 问题，也不能重建。')
+        return
+      }
+      workspaceNavigationSessionId = createdSessionId
+      delivery('created', '专用会话已创建并保存回执，正在打开；B1 问题仍待你确认原生 Hunger G 后投递。')
+      await openCreatedSession(createdSessionId)
+    } catch {
+      delivery('unconfirmed', '无法确认创建结果；没有投递 B1 问题，也不会重试。')
+    } finally {
+      sendPending = false
+    }
+    return
+  }
+  if (workspaceDesktopState === 'awaiting_model' || workspaceDesktopState === 'ready_to_send') {
+    if (requestId !== workspacePendingRequestId || text !== workspacePendingQuestion?.trim() || !workspaceConversation) {
+      delivery('rejected', '待投递问题与持久化创建意图不一致；不会覆盖或重发。')
+      return
+    }
+    if (workspaceDesktopState === 'awaiting_model' && confirmNativeModel !== true) {
+      delivery('rejected', '请先在新会话原生选择 Hunger G，并从当前卡片明确确认后继续。')
+      return
+    }
+    confirmNativeModel = workspaceDesktopState === 'awaiting_model'
+  }
+  sendPending = true
+  try {
+    const result = await request('tools/call', { name: 'prepare_b1_fruit_turn', arguments: {
+      requestId, eventId, conceptId, question: text, ...(workspaceConversation ? { conversation: workspaceConversation } : {}),
+      ...(confirmNativeModel ? { confirmNativeModel: true } : {}),
+    } })
+    if (closed) return
+    if (result?.isError) {
+      delivery('rejected', result.content?.[0]?.text || '本机未能整理此果子的问题。')
+      return
+    }
+    const prepared = result?.structuredContent
+    if (!uuidPattern.test(prepared?.questionId ?? '') || !uuidPattern.test(prepared?.conversation ?? '')
+      || typeof prepared?.prompt !== 'string' || !prepared.prompt) {
+      delivery('unconfirmed', '本机保存状态未确认；没有投递到会话。请先核对果子问答。')
+      return
+    }
+    questionId = prepared.questionId
+    workspaceConversation = prepared.conversation
+    delivery('saved')
+    const receipt = await request('ui/message', {
+      role: 'user', content: [{ type: 'text', text: prepared.prompt }],
+      _meta: { 'qoder/message': { target: 'active', send: true } },
+    }, 120000)
+    if (receipt?.isError || !receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+      delivery('unconfirmed', '宿主拒绝或未确认本次投递；已保存原问题，不会重发。')
+      return
+    }
+    try {
+      await tool('update_b1_delivery', { id: prepared.id })
+      delivery('accepted')
+    } catch {
+      delivery('unconfirmed', '宿主已返回投递结果，但持久确认未完成；请核对原问题，不会重发。')
+    }
+  } catch {
+    delivery('unconfirmed', questionId ? '无法确认投递；请检查当前 Qoder 会话，不会重发。'
+      : '无法确认问题是否保存；没有投递到会话，也不会重试。')
+  } finally {
+    sendPending = false
+  }
+}
 async function observe(id, group, deadline) {
   if (closed) return
   let state
@@ -64,8 +357,7 @@ async function observe(id, group, deadline) {
     step += 1
     checkPending = undefined
     busy = false
-    button.textContent = step === 1 ? '在同一会话追问' : '已完成两轮'
-    button.disabled = step === 2
+    updateProbeControls()
     tell(step === 1 ? '已收到首答，可在这里追问。' : '已收到两轮 MCP 写回；仍需与宿主运行记录核对模型。')
     return
   }
@@ -73,13 +365,13 @@ async function observe(id, group, deadline) {
   else {
     busy = false
     checkPending = () => observe(id, group, Date.now() + 30_000)
+    updateProbeControls()
     button.textContent = '检查本轮回传'
-    button.disabled = false
     tell('没有收到 MCP 回传。可以检查原问题的回传状态，不会再次投递。')
   }
 }
 async function ask() {
-  if (!ready || busy || step >= 2) return
+  if (mode !== 'synthetic' || !ready || busy || step >= 2) return
   busy = true
   button.disabled = true
   if (checkPending) {
@@ -109,14 +401,20 @@ async function ask() {
 window.addEventListener('message', receive)
 window.addEventListener('pagehide', dispose, { once: true })
 button.addEventListener('click', () => void ask())
-if (window.parent === window) tell('请从 Qoder 左侧「更多」打开此插件页。')
-else request('ui/initialize', {
+if (window.parent === window) {
+  tellWorkspace('请从 Qoder 打开此插件页。')
+} else request('ui/initialize', {
   protocolVersion: '2026-01-26',
-  appInfo: { name: 'workspace-host-probe', version: '0.1.0' },
+  appInfo: { name: 'workspace-host-probe', version: '0.2.0' },
   appCapabilities: { availableDisplayModes: ['fullscreen'] },
 }).then((result) => {
+  if (closed) return
   send({ method: 'ui/notifications/initialized', params: {} })
-  ready = Boolean(result?.protocolVersion === '2026-01-26' && result?.hostCapabilities?.message && result?.hostCapabilities?.serverTools)
-  button.disabled = !ready
-  tell(ready ? '宿主已连接；只有点发送才会提交问题。' : '此视图未声明宿主投递或 MCP 工具能力，无法开始测试。')
-}).catch((error) => tell(`无法初始化宿主：${error.message}`))
+  initialized = true
+  serverTools = Boolean(result?.protocolVersion === '2026-01-26' && result?.hostCapabilities?.serverTools)
+  hostCapabilities = result?.hostCapabilities
+  ready = Boolean(serverTools && hostCapabilities?.message)
+  if (lastToolResult) applyToolResult(lastToolResult)
+}).catch((error) => {
+  if (!closed) tellWorkspace(`无法初始化宿主：${error.message}`)
+})

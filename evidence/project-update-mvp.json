@@ -1,0 +1,47 @@
+{
+  "project": "learning-workspace",
+  "task_id": "project-update-mvp",
+  "run_id": "run-2026-11-26-1",
+  "task_title": "实现最小项目事件闭环（模型/MCP/前端/测试）",
+  "source_revision": {
+    "type": "workspace-snapshot",
+    "base": "e385f9c",
+    "ref": "ws-2026-11-26-b1fix",
+    "diff_sha256": "0bcfa61c7ed064c5332ece6049e03f82bb647ad701bbe418ad93b9c3cd322fd4"
+  },
+  "agent_report": "按赛前交接实现项目事件最小闭环：shared/model.ts 增加 ProjectUpdate 模型/校验/幂等/证据版本归属；functions 增加 update/updates/accept 动作与 lw_events 表访问（owner 隔离、验收仅会话用户）；MCP 注册 submit_project_update 与 read_project_updates；新增 project-wrapup Skill（任务后手动收尾协议）；前端新增项目更新列表/详情视图（Agent 报告、实际验证、同步状态、用户验收分开显示，零学习候选可显示）。自报：本地链路实现完成、自动化测试通过；云端与客户端实连未验。与 mcp-config-guard 任务同处一个未提交工作区快照。",
+  "changes": [
+    { "target": "shared/model.ts", "summary": "ProjectUpdate 输入/事件类型、validateProjectUpdate、applyProjectUpdate（duplicate/conflict/invalid）、verificationFreshness", "kind": "code", "sync": "updated" },
+    { "target": "functions/handler.ts", "summary": "update/updates/accept 动作；submitProjectUpdate 对账循环；verified 缺证据拒绝", "kind": "code", "sync": "updated" },
+    { "target": "functions/core.ts", "summary": "projectEventUuid / projectUpdateHash / planProjectUpdate", "kind": "code", "sync": "updated" },
+    { "target": "functions/database.ts", "summary": "lw_events 读写：loadEvents/findEvent/insertEvent/acceptEvent（owner 谓词）", "kind": "code", "sync": "updated" },
+    { "target": "functions/routes.mjs", "summary": "业务动作扩展；accept 仅认网页会话，个人令牌不能代记验收", "kind": "code", "sync": "updated" },
+    { "target": "scripts/db-core.mjs + scripts/local-server.mjs", "summary": "lw_events 唯一键注册；本地路由扩展", "kind": "code", "sync": "updated" },
+    { "target": "mcp/server.ts + mcp/local.ts + mcp/cloud.ts", "summary": "两个新工具注册；本地直调与云端契约（action=update/updates，pending 语义保留）", "kind": "code", "sync": "updated" },
+    { "target": "skills/project-wrapup/SKILL.md", "summary": "任务结束后收尾协议（新文件，未跟踪）；learning-capture 保留不动", "kind": "doc", "sync": "updated" },
+    { "target": "src/components/ProjectUpdates.tsx + src/hooks/useProjectUpdates.ts", "summary": "项目更新列表/详情/验收 UI（新文件，未跟踪）", "kind": "code", "sync": "updated" },
+    { "target": "src/App.tsx + src/api.ts + src/types/index.ts", "summary": "知识树/项目更新视图切换；fetchUpdates/acceptUpdate；类型导出", "kind": "code", "sync": "updated" },
+    { "target": "scripts/test-project-updates.ts + package.json", "summary": "41 项测试（六用例+隔离+回执丢失+版本归属+云契约 mock）；test:updates 脚本", "kind": "code", "sync": "updated" },
+    { "target": "云端 lw_events 迁移", "summary": "未创建迁移草稿、未做任何云端操作；线上沙箱/旧站尚无此表", "kind": "config", "sync": "pending" }
+  ],
+  "decisions": [
+    { "decision": "赛前只交付本地链路，云端迁移留待报备后执行", "reason": "云端写入需负责人逐项确认；本地壳是主推分发路径，可独立完整验证" },
+    { "decision": "事件幂等身份=owner+project+task_id+run_id，内容指纹区分 duplicate/conflict", "reason": "同轮重放安全返回原事件；内容变化不覆盖，防错误更新" },
+    { "decision": "用户验收独立动作 accept，仅网页会话可写", "reason": "Agent 完成声明、实际验证、同步状态、用户验收四者分离，agent 不代记" }
+  ],
+  "verifications": [
+    { "item": "npm run test:updates", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "Node v24.19.0 / Windows 10.0.26100 / 临时文件库+内存假库", "scope": "41 项：正常提交/部分验证/零候选/重复提交/回执丢失对账/证据版本变更 + owner 隔离 + 验收权限 + 云契约 mock", "evidence": "PROJECT UPDATES 41 PASS，EXIT=0（本会话真实运行；云端部分为 fetch mock，不证明真实云端）" },
+    { "item": "既有套件回归", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "同上", "scope": "test:mcp 21 + eval:12 12例8断言 + test:functions 29 + test:cloud 7", "evidence": "全部 ALL PASS，EXIT=0；cmp shared/model.ts functions/model.ts 一致" },
+    { "item": "npm run build", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "tsc 5.8.3 + Vite 6.4.5", "scope": "类型检查 + 生产构建", "evidence": "tsc -b 无错误，vite built in 2.41s" },
+    { "item": "本地页面结构实测", "status": "verified", "revision": "ws-2026-11-26-b1fix", "environment": "内置浏览器 / http://localhost:8787（local-server + repo local-data）", "scope": "页面加载、知识树 3 条真实学习点、项目更新 tab 计数 1、控制台 0 错误", "evidence": "in-app browser 结构快照：tab \"项目更新 1\"；listConsoleMessages error/warn 为空" },
+    { "item": "项目更新详情视图交互实测", "status": "unverified", "evidence": "内置浏览器面板未打开，指针操作被阻（NATIVE_BROWSER_VIEWPORT_UNAVAILABLE）；详情四状态显示目前由组件代码+API 读回支撑，待面板打开后点击实测" },
+    { "item": "Qoder 连接器实连与 Skill 自动触发", "status": "unverified", "evidence": "本会话未加载 learning-workspace 连接器；收尾为脚本直连 stdio；自动触发未实测，当前仅手动收尾" },
+    { "item": "云端部署与真实提交读回", "status": "unverified", "evidence": "lw_events 云端迁移未创建未执行；线上两站均无项目更新能力" }
+  ],
+  "risks": [
+    { "text": "云端沙箱/旧站尚无 lw_events，评委在线体验不到项目更新页数据，演示须用已实测的本地环境", "kind": "risk" },
+    { "text": "前端无组件自动化测试，详情交互依赖人工实测", "kind": "risk" },
+    { "text": "自动触发是否被目标客户端支持未知", "kind": "unknown" }
+  ],
+  "learning_candidates": []
+}

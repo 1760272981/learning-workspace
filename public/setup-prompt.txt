@@ -8,21 +8,12 @@
 3. 运行 npm run local。它会先构建网页，再在 http://localhost:8787 启动本地服务。保持这个进程运行，用浏览器打开上面的地址。
 4. 确认页面显示“本地模式 · 无需登录”，没有登录、退出或“我的令牌”按钮。空树是正常起点，不要预置假数据。
 
-配置 MCP（让用户的 agent 能把学习点写进同一个本地树）：
-- 使用 stdio 方式，command 填 node，args 填本项目根目录下 mcp/server.ts 的绝对路径。
-- 本地模式不要设置 LW_API_BASE 或 LW_USER_TOKEN。默认数据文件是本项目的 local-data/lw-local-db.json，网页和 MCP 共用它。
-- 如果用户确实自定义了路径，必须让本地网页进程和 MCP 都设置完全相同的 LW_LOCAL_DATA_FILE 绝对路径；只改一个不会同步。
-- 加载本项目 skills/learning-capture/SKILL.md。先完整阅读，严格按其中的三问、来源、上限和主动触发规则执行；不要平时自动提交。
-
-配置示例（把示例路径换成用户电脑上的真实绝对路径）：
-{
-  "mcpServers": {
-    "learning-workspace": {
-      "command": "node",
-      "args": ["/绝对路径/learning-workspace/mcp/server.ts"]
-    }
-  }
-}
+配置 MCP（由你——读这段提示词的 agent——自己完成，不要让用户手改配置）：
+1. 找到你自己的 MCP 配置文件或配置入口，新增 learning-workspace 条目：command 填 node，args 填本项目根目录下 mcp/server.ts 的绝对路径。
+2. 默认本地模式：不要设置 LW_API_BASE、LW_USER_TOKEN、LW_WRITE_KEY。网页和 MCP 默认共用 local-data/lw-local-db.json；若用户自定义路径，必须让本地网页进程和 MCP 设置完全相同的 LW_LOCAL_DATA_FILE 绝对路径，只改一个不会同步。
+3. 仅当用户主动要绑定云端（评委沙箱）时：先让用户在沙箱网页 https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone 注册/登录，在「我的令牌」创建个人令牌（只显示一次）；然后请用户自己把令牌粘贴进你配置里的 LW_USER_TOKEN 字段，并设 LW_API_BASE=https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone/functions/v1/app。不要在聊天里接收令牌明文，不要把它写进仓库或日志。
+4. 按你自己的机制重启或刷新 MCP 连接使配置生效；加载本项目 skills/learning-capture/SKILL.md，先完整阅读，严格按其中的三问、来源、上限和主动触发规则执行；不要平时自动提交。
+5. 用下面“验证闭环”确认接通；接不通就检查路径与数据文件是否一致，不要伪造成功。
 
 验证闭环：
 1. 先让用户亲自在网页“记录第一条知识”里添加一条真实学习点，刷新页面确认仍在。测试后可以删除。

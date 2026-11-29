@@ -12,10 +12,12 @@ export interface ChatRow {
   owner_id: string
   project_id: string
   event_id: string
+  concept_id?: string
   role: 'user' | 'agent'
   question_id: string | null
   text: string
   created_at: string
+  provider?: string
 }
 
 export interface ChatMessage {
@@ -42,7 +44,8 @@ export interface PendingQuestion {
 
 export type AnswerResult = { status: 'accepted' | 'duplicate', answer_id: string, question_id: string }
 
-export function insertQuestion(db: DatabaseClient, args: { ownerId: string, projectId: string, eventId: string, text: string, provider?: string }): Promise<ChatRow>
+export function insertQuestion(db: DatabaseClient, args: { ownerId: string, projectId: string, eventId: string, text: string, provider?: string, conceptId?: string }): Promise<ChatRow>
 export function insertAnswer(db: DatabaseClient, args: { ownerId: string, questionId: string, text: string, source?: string, runtime?: { provider: string, model: string, requested_model?: string, request_id?: string } }): Promise<AnswerResult>
-export function listChat(db: DatabaseClient, args: { ownerId: string, eventId: string }): Promise<ChatMessage[]>
+export function findChatQuestion(db: DatabaseClient, args: { ownerId: string, eventId: string, questionId: string }): Promise<(ChatRow & { answered: boolean }) | null>
+export function listChat(db: DatabaseClient, args: { ownerId: string, eventId: string, conceptId?: string }): Promise<ChatMessage[]>
 export function listPendingQuestions(db: DatabaseClient, args: { ownerId: string, projectId?: string, eventId?: string }): Promise<PendingQuestion[]>

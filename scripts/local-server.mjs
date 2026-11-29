@@ -1,12 +1,14 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { handleLearningStore } from '../functions/handler.ts'
 import { findEvent } from '../functions/database.ts'
 import { createFileDb, DEFAULT_LOCAL_DATA_FILE, LOCAL_OWNER } from './file-db.mjs'
-import { insertAnswer, insertQuestion, listChat, QUESTION_MAX_LENGTH } from './chat-store.mjs'
+import { findChatQuestion, insertAnswer, insertQuestion, listChat, QUESTION_MAX_LENGTH } from './chat-store.mjs'
 import { agentError, createQoderAgent, explanationContext } from './local-agent.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -54,19 +56,41 @@ function sendFile(req, res, distDir, pathname) {
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res)
 }
 
+function openBrowser(url) {
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]]
+      : ['xdg-open', [url]]
+  const child = spawn(cmd, args, { stdio: 'ignore', detached: true })
+  child.on('error', () => {})
+  child.unref()
+}
+
 export function createLocalServer({ db = createFileDb(), distDir = path.join(ROOT, 'dist'), port = DEFAULT_PORT, agents = { qoder: createQoderAgent() } } = {}) {
   let active = null
   const failures = new Map()
+  const desktopFrames = new Map()
   const bindings = () => db.from('lw_project_bindings')
   const readBinding = async (projectId) => {
     const { data, error } = await bindings().select('*').eq('owner_id', LOCAL_OWNER).eq('project_id', projectId)
     if (error) throw new Error('database_request_failed')
     return data[0] ?? null
   }
+  const readFruit = async (event, conceptId) => {
+    const concept = await db.from('lw_concepts').select('title')
+      .eq('owner_id', LOCAL_OWNER).eq('project_id', event.project_id).eq('id', conceptId).limit(1)
+    if (concept.error || !Array.isArray(concept.data)) throw new Error('database_request_failed')
+    if (!concept.data.length) return null
+    const applications = await db.from('lw_applications').select('id,created_at,judging,evidence,consequence,verify_action')
+      .eq('concept_id', conceptId).eq('output_ref', `event:${event.id}`)
+    if (applications.error || !Array.isArray(applications.data)) throw new Error('database_request_failed')
+    const [application] = applications.data.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))
+      || String(b.id).localeCompare(String(a.id)))
+    return application ? { title: concept.data[0].title, application } : null
+  }
   const lookup = (key) => typeof key === 'string' && Object.hasOwn(agents, key) ? agents[key] : null
-  const answer = async (event, questionId, binding, agent) => {
+  const answer = async (event, questionId, binding, agent, conceptId, fruit) => {
     try {
-      const thread = await listChat(db, { ownerId: LOCAL_OWNER, eventId: event.id })
+      const thread = await listChat(db, { ownerId: LOCAL_OWNER, eventId: event.id, conceptId })
       const index = thread.findIndex((m) => m.id === questionId)
       const question = thread[index]
       if (!question || question.answered) return
@@ -74,7 +98,7 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
       const replies = new Map(previous.filter((m) => m.role === 'agent').map((m) => [m.question_id, m]))
       const history = previous.filter((m) => m.role === 'user' && replies.get(m.id)?.provider === binding.provider).slice(-3)
         .flatMap((m) => [m, replies.get(m.id)])
-      const result = await agent.answer(explanationContext(event, history, question.text), binding.model)
+      const result = await agent.answer(explanationContext(event, history, question.text, fruit), binding.model)
       await insertAnswer(db, { ownerId: LOCAL_OWNER, questionId, text: result.text, source: agent.name,
         runtime: { provider: binding.provider, model: result.model, requested_model: binding.model, request_id: result.requestId } })
     } catch (error) {
@@ -95,6 +119,27 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
       if (![`localhost:${boundPort}`, `127.0.0.1:${boundPort}`].includes(host)) return json(res, 403, { error: 'origin_forbidden' })
       const url = new URL(req.url || '/', `http://127.0.0.1:${boundPort}`)
       const pathname = url.pathname.replace(/^\/functions\/v1\/app(?=\/|$)/, '') || '/'
+      if (pathname === '/api/desktop/bridge' && req.method === 'POST') {
+        if (req.headers.origin || req.headers['sec-fetch-site'] || req.headers['x-lw-desktop-bridge'] !== '1'
+          || req.headers['content-type'] !== 'application/json') return json(res, 403, { error: 'origin_forbidden' })
+        try {
+          const body = await readBodyJson(req, 2048)
+          if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) throw new Error()
+        } catch { return json(res, 400, { error: 'invalid_input' }) }
+        const now = Date.now()
+        for (const [id, expires] of desktopFrames) if (expires <= now) desktopFrames.delete(id)
+        if (desktopFrames.size >= 64) return json(res, 429, { error: 'rate_limited' })
+        const id = randomBytes(24).toString('hex')
+        desktopFrames.set(id, now + 8 * 60 * 60 * 1000)
+        return json(res, 200, { path: `/desktop/${id}/` })
+      }
+      const framePath = pathname.match(/^\/desktop\/([a-f0-9]{48})(\/.*)$/)
+      if (framePath && ['GET', 'HEAD'].includes(req.method || 'GET')) {
+        const expires = desktopFrames.get(framePath[1])
+        if (!expires || expires <= Date.now()) return json(res, 404, { error: 'not_found' })
+        res.setHeader('referrer-policy', 'no-referrer')
+        return sendFile(req, res, distDir, framePath[2])
+      }
       if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET') && !trustedOrigins.has(req.headers.origin || '')) {
         return json(res, 403, { error: 'origin_forbidden' })
       }
@@ -138,19 +183,28 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
         }
         const eventId = typeof body?.event_id === 'string' ? body.event_id.trim() : ''
         const question = typeof body?.question === 'string' ? body.question.trim() : ''
+        const requestedConceptId = typeof body?.concept_id === 'string' ? body.concept_id.trim() : undefined
         const retry = pathname === '/api/chat/retry'
         let questionId = typeof body?.question_id === 'string' ? body.question_id.trim() : ''
-        if (!eventId || (retry && !questionId)) return json(res, 400, { error: 'invalid_input' })
+        if (!eventId || (retry && !questionId) || (body?.concept_id !== undefined && !requestedConceptId)) {
+          return json(res, 400, { error: 'invalid_input' })
+        }
         if (!retry && (!question || question.length > QUESTION_MAX_LENGTH)) return json(res, 400, { error: 'invalid_question' })
         const event = await findEvent(db, LOCAL_OWNER, eventId)
         if (!event) return json(res, 404, { error: 'event_not_found' })
+        const saved = retry ? await findChatQuestion(db, { ownerId: LOCAL_OWNER, eventId, questionId }) : null
+        if (retry && (!saved || saved.project_id !== event.project_id
+          || (requestedConceptId !== undefined && requestedConceptId !== saved.concept_id))) {
+          return json(res, 404, { error: 'question_not_found' })
+        }
+        const conceptId = retry ? saved.concept_id ?? undefined : requestedConceptId
+        const fruit = conceptId ? await readFruit(event, conceptId) : null
+        if (conceptId && !fruit) return json(res, 404, { error: 'concept_not_linked' })
         const binding = await readBinding(event.project_id)
         const agent = lookup(binding?.provider)
         if (!agent || !binding.model) return json(res, 409, { error: agent ? 'agent_model_unavailable' : 'agent_unbound' })
-        if (retry) {
-          const thread = await listChat(db, { ownerId: LOCAL_OWNER, eventId })
-          const saved = thread.find((m) => m.role === 'user' && m.id === questionId)
-          if (!saved || saved.provider !== binding.provider) return json(res, 404, { error: 'question_not_found' })
+        if (saved) {
+          if (saved.provider !== binding.provider) return json(res, 404, { error: 'question_not_found' })
           if (saved.answered || active?.questionId === questionId) return json(res, 200, { ok: true, question_id: questionId })
         }
         if (active) return json(res, 409, { error: 'agent_busy' })
@@ -165,23 +219,27 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
             active = null
             return json(res, 503, { error: agentError(error) })
           }
-          if (!retry) questionId = (await insertQuestion(db, { ownerId: LOCAL_OWNER, projectId: event.project_id, eventId, text: question, provider: binding.provider })).id
+          if (!retry) questionId = (await insertQuestion(db, {
+            ownerId: LOCAL_OWNER, projectId: event.project_id, eventId, text: question, provider: binding.provider, conceptId,
+          })).id
         } catch (error) {
           active = null
           throw error
         }
         failures.delete(questionId)
         active.questionId = questionId
-        void answer(event, questionId, binding, agent)
+        void answer(event, questionId, binding, agent, conceptId, fruit)
         return json(res, 202, { ok: true, question_id: questionId })
       }
       if (pathname === '/api/chat' && req.method === 'GET') {
         const eventId = (url.searchParams.get('event_id') || '').trim()
-        if (!eventId) return json(res, 400, { error: 'invalid_input' })
+        const conceptId = url.searchParams.get('concept_id')?.trim()
+        if (!eventId || conceptId === '') return json(res, 400, { error: 'invalid_input' })
         const event = await findEvent(db, LOCAL_OWNER, eventId)
         if (!event) return json(res, 404, { error: 'event_not_found' })
+        if (conceptId && !await readFruit(event, conceptId)) return json(res, 404, { error: 'concept_not_linked' })
         const current = active
-        const [messages, binding] = await Promise.all([listChat(db, { ownerId: LOCAL_OWNER, eventId }), readBinding(event.project_id)])
+        const [messages, binding] = await Promise.all([listChat(db, { ownerId: LOCAL_OWNER, eventId, conceptId }), readBinding(event.project_id)])
         const agent = lookup(binding?.provider)
         return json(res, 200, {
           ok: true,
@@ -240,5 +298,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   server.listen(configured, '127.0.0.1', () => {
     console.log(`Learning Workspace 本地模式：http://localhost:${configured}`)
     console.log(`本地数据：${server.localDataFile}`)
+    // 自动化测试以管道启动（非 TTY），不应弹浏览器；LW_OPEN_BROWSER=1 供脚本/验收强制弹。
+    if (!process.env.LW_NO_OPEN && (process.stdout.isTTY || process.env.LW_OPEN_BROWSER === '1')) {
+      openBrowser(`http://localhost:${configured}`)
+    }
   })
 }

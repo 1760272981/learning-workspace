@@ -14,21 +14,10 @@ import type { MarkStatus, SubmitInput, SubmitResult, Concept } from './types'
 type SortKey = 'default' | 'newest' | 'branch' | 'title'
 type StatusFilter = 'all' | 'understood' | 'skipped' | 'unmarked'
 type View = 'tree' | 'updates'
-const VIEW_PREF_KEY = 'lw-view-pref'
 
 function readLinkedEvent(): string | null {
   const id = new URLSearchParams(window.location.search).get('event')
   return id && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : null
-}
-
-function readViewPreference(): View | null {
-  if (readLinkedEvent()) return 'updates'
-  try {
-    const value = window.localStorage.getItem(VIEW_PREF_KEY)
-    return value === 'tree' || value === 'updates' ? value : null
-  } catch {
-    return null
-  }
 }
 
 function useMediaQuery(query: string) {
@@ -57,7 +46,7 @@ export default function App() {
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
-  const [view, setView] = useState<View | null>(readViewPreference)
+  const [view, setView] = useState<View>('updates')
   const updates = useProjectUpdates(user, mode)
   const [query, setQuery] = useState('')
   const [branchFilter, setBranchFilter] = useState('all')
@@ -140,12 +129,8 @@ export default function App() {
     setBranchFilter('all')
     setStatusFilter('all')
     setSort('default')
-    setView(readViewPreference())
+    setView('updates')
   }, [user?.id])
-
-  useEffect(() => {
-    if (view === null && updates.loaded) setView(updates.events.length > 0 ? 'updates' : 'tree')
-  }, [view, updates.loaded, updates.events.length])
 
   const clearLinkedEvent = () => {
     const url = new URL(window.location.href)
@@ -158,11 +143,6 @@ export default function App() {
     if (next === 'tree') clearLinkedEvent()
     setView(next)
     if (next === 'updates') setActiveId(null)
-    try {
-      window.localStorage.setItem(VIEW_PREF_KEY, next)
-    } catch {
-      // 浏览器禁用存储时，当前会话仍记住主动选择。
-    }
   }
 
   const handleLogout = useCallback(async () => {
@@ -181,10 +161,16 @@ export default function App() {
 
   const selectCls = 'text-sm rounded-full border border-leaf-200 bg-white/80 px-3 py-1.5 text-ink focus:outline-none focus:border-leaf-500 cursor-pointer'
 
+  const sourceEvent = activeConcept && [...activeConcept.applications].reverse().map((application) =>
+    updates.events.find((event) => event.project_id === projectId && application.output_ref === `event:${event.id}`)
+  ).find(Boolean)
   const detail = activeConcept && (
     <NodeDetail
+      key={activeConcept.id}
       concept={activeConcept}
       markStatus={marks[activeConcept.id]}
+      sourceEvent={sourceEvent || undefined}
+      chatEnabled={mode === 'local'}
       onClose={() => setActiveId(null)}
       onMark={handleMark}
       onVerify={handleVerify}
@@ -266,12 +252,15 @@ export default function App() {
       {/* 工具栏：视图切换 / 搜索 / 筛选 / 排序 / 统计 */}
       <div className="shrink-0 z-20 px-4 sm:px-6 py-2.5 bg-cream/55 backdrop-blur border-b border-leaf-100 flex flex-wrap items-center gap-2">
         <div className="flex rounded-full border border-leaf-200 bg-white/80 p-0.5" role="tablist" aria-label="视图切换">
+          <button role="tab" aria-selected={view === 'updates'} onClick={() => selectView('updates')}
+            className={`px-3 py-1 text-xs rounded-full font-semibold ${view === 'updates' ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>项目更新</button>
           <button role="tab" aria-selected={view === 'tree'} onClick={() => selectView('tree')}
             className={`px-3 py-1 text-xs rounded-full font-semibold ${view === 'tree' ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>知识树</button>
-          <button role="tab" aria-selected={view === 'updates'} onClick={() => selectView('updates')}
-            className={`px-3 py-1 text-xs rounded-full font-semibold ${view === 'updates' ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>项目更新{updates.events.length > 0 ? ` ${updates.events.length}` : ''}</button>
         </div>
-        {view === 'tree' && (<>
+        {view === 'tree' && (
+          <details className="min-w-0 text-xs text-leaf-800 open:w-full">
+            <summary className="w-fit cursor-pointer rounded-full border border-leaf-200 bg-white/80 px-3 py-1 font-semibold">搜索与筛选{filtersActive ? ' · 已启用' : ''}</summary>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[160px] max-w-xs">
           <svg viewBox="0 0 24 24" className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-leaf-700/40" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标题 / 分支 / 判断…" aria-label="搜索知识"
@@ -301,7 +290,9 @@ export default function App() {
           <span className="px-2 py-1 rounded-full bg-honey-100 border border-honey-300 text-honey-600">理解 <b>{stats.understood}</b></span>
           <span className="px-2 py-1 rounded-full bg-leaf-100 border border-leaf-200 text-leaf-800">验收 <b>{stats.verified}</b></span>
         </div>
-        </>)}
+            </div>
+          </details>
+        )}
       </div>
 
       {view === 'tree' && error && (
@@ -338,8 +329,6 @@ export default function App() {
               }}
             />
           </div>
-        ) : view === null ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-leaf-700/70">正在读取项目更新…</div>
         ) : (<>
         <div className="flex-1 min-w-0 relative">
           {loading ? (
@@ -406,7 +395,7 @@ export default function App() {
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
                 transition={{ type: 'spring', damping: 30, stiffness: 260 }}
-                className="fixed inset-x-0 bottom-0 z-50 max-h-[76vh] rounded-t-3xl bg-cream shadow-pop border-t border-leaf-100 overflow-hidden flex flex-col"
+                className="fixed inset-x-0 bottom-0 z-50 max-h-[84dvh] rounded-t-3xl bg-cream shadow-pop border-t border-leaf-100 overflow-hidden flex flex-col"
               >
                 <div className="shrink-0 pt-2 flex justify-center"><span className="w-10 h-1.5 rounded-full bg-leaf-200" /></div>
                 <div className="flex-1 min-h-0 overflow-hidden">{detail}</div>

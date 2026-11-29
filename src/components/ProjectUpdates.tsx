@@ -2,6 +2,7 @@ import { useState, useRef, type ReactNode } from 'react'
 import type { Concept, ProjectEvent, Store, VerificationItem } from '../types'
 import { verificationFreshness } from '../types'
 import { EventChat } from './EventChat'
+import { B1_CONNECTOR_EVENT_ID, B1NextChecks, b1FruitTitle, isB1 } from './B1Evidence'
 
 interface Props {
   events: ProjectEvent[]
@@ -25,8 +26,9 @@ const fmtTime = (iso: string) => {
 const truncate = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
 
 function cardPendingItem(event: ProjectEvent) {
-  const verification = event.verifications.find((v) => v.status === 'unverified')
-  if (verification) return verification.item
+  if (isB1(event)) return '云端提交与读回仍待验；可查看后续本机连接器实测。'
+  const unverified = event.verifications.filter((v) => v.status === 'unverified')
+  if (unverified.length) return unverified.map((v) => v.item).join('、')
   if (event.risks.length > 0) return event.risks[0].text
   const change = event.changes.find((c) => c.sync !== 'updated')
   return change ? `${change.target}：${change.summary}` : null
@@ -113,13 +115,14 @@ function TechSection({ title, hint, children }: { title: string; hint?: string; 
   )
 }
 
-function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEnabled }: {
+function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEnabled, hasConnectorEvidence }: {
   event: ProjectEvent
   onBack: () => void
   onAccept: Props['onAccept']
   concepts: Concept[]
   onOpenConcept: (id: string) => void
   chatEnabled: boolean
+  hasConnectorEvidence: boolean
 }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -135,6 +138,8 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
     setExplainOpen(true)
     requestAnimationFrame(() => explainRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
   }
+  const b1 = isB1(event)
+  const b1Fruit = b1 ? explanations.find(({ concept }) => concept.title === b1FruitTitle)?.concept : undefined
   const verifiedItems = event.verifications.filter((v) => v.status === 'verified')
   const staleVerified = event.verifications.filter((v) => v.status === 'verified' && verificationFreshness(v, event) === 'stale')
   const outcome = event.outcome?.trim()
@@ -184,7 +189,9 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
         </Section>
       )}
 
-      {verifiedItems.length > 0 && (
+      {b1 && <B1NextChecks hasConnectorEvidence={hasConnectorEvidence} onOpenFruit={b1Fruit ? () => onOpenConcept(b1Fruit.id) : undefined} />}
+
+      {!b1 && verifiedItems.length > 0 && (
         <Section title="实际验证了什么" hint="只展示有证据的验证记录">
           <ul className="divide-y divide-leaf-100">
             {verifiedItems.map((v, i) => {
@@ -215,7 +222,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
 
       {(nextItems.length > 0 || event.risks.length > 0 || explanations.length > 0) && (
         <Section title="还有什么没查">
-          {nextItems.length > 0 && (
+          {!b1 && nextItems.length > 0 && (
             <ul className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {nextItems.map((item) => (
                 <li key={item.key} className="flex min-w-0 items-baseline gap-1">
@@ -393,13 +400,18 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
       {active ? (
         <EventDetail key={active.id} event={active} onBack={() => { onBackFromEvent(); setActiveId(null) }} onAccept={onAccept}
           concepts={projects[active.project_id]?.concepts ?? []}
-          onOpenConcept={(id) => onOpenConcept(active.project_id, id)} chatEnabled={chatEnabled} />
+          onOpenConcept={(id) => onOpenConcept(active.project_id, id)} chatEnabled={chatEnabled}
+          hasConnectorEvidence={events.some((event) => event.id === B1_CONNECTOR_EVENT_ID && event.project_id === active.project_id && event.task_id === 'qoder-connector-acceptance')} />
       ) : (
         <div className="h-full overflow-y-auto px-4 sm:px-6 py-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-leaf-700/70">你的 Agent 完成任务后，把改动、证据和待查项提交到这里。先看这轮结果，再按需展开技术细节。</p>
-            <button onClick={onRefresh} className="shrink-0 px-3 py-1.5 text-xs rounded-full border border-leaf-200 bg-white/80 text-leaf-700 hover:bg-leaf-50">刷新</button>
-          </div>
+          <div className="mx-auto max-w-4xl">
+          <header className="mb-4 flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-ink sm:text-2xl">最近的项目更新</h2>
+              <p className="mt-1 max-w-xl text-sm leading-relaxed text-leaf-800">Agent 负责执行。先看改了什么、哪些结果有证据，再决定还有什么需要你亲自验。</p>
+            </div>
+            <button onClick={onRefresh} className="mt-0.5 shrink-0 px-3 py-1.5 text-xs rounded-full border border-leaf-200 bg-white/80 text-leaf-700 hover:bg-leaf-50">刷新</button>
+          </header>
           {loading ? (
             <div className="h-40 flex items-center justify-center text-sm text-leaf-700/70">正在读取项目更新…</div>
           ) : events.length === 0 ? (
@@ -412,8 +424,7 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
             <ul className="mt-3 space-y-2">
               {events.map((e) => {
                 const verified = e.verifications.filter((v) => v.status === 'verified').length
-                const unverified = e.verifications.length - verified
-                const firstChange = e.changes[0]
+                const changeSummary = e.outcome?.trim() || e.decisions[0]?.decision.trim() || e.changes[0]?.summary.trim()
                 const pendingItem = cardPendingItem(e)
                 return (
                   <li key={e.id}>
@@ -422,18 +433,12 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
                         <span className="font-semibold text-ink text-sm">{e.task_title}</span>
                         <AcceptanceBadge event={e} />
                       </div>
-                      {firstChange && (
-                        <div className="mt-1.5 text-sm text-ink">
-                          <span className="font-medium">这一轮改了什么：</span>{truncate(firstChange.summary, 60)}{e.changes.length > 1 ? ` 等 ${e.changes.length} 处改动` : ''}
-                        </div>
-                      )}
-                      {pendingItem && <div className="mt-1 text-xs text-honey-700"><span className="font-medium">待查：</span>{truncate(pendingItem, 100)}</div>}
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-leaf-700/70">
+                      {changeSummary && <p className="mt-1.5 break-words text-sm leading-relaxed text-ink">{changeSummary}</p>}
+                      <p className="mt-1 break-words text-xs text-honey-700"><strong>还有什么没验：</strong>{pendingItem ? truncate(pendingItem, 140) : '记录没有列出待验证项。'}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-leaf-700">
                         <span>{e.project_id}</span>
-                        <span>{fmtTime(e.received_at)}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-leaf-50 border border-leaf-200 text-leaf-800">实测 {verified}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-slate-600">未验证 {unverified}</span>
-                        <span>{e.source_revision.type === 'git-commit' ? 'Git 提交' : '工作区快照'}</span>
+                        <time dateTime={e.received_at}>{fmtTime(e.received_at)}</time>
+                        <span>{verified ? `${verified} 项有验证记录` : '暂无验证记录'}</span>
                       </div>
                     </button>
                   </li>
@@ -441,6 +446,20 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
               })}
             </ul>
           )}
+          {Object.values(projects).some((project) => project.concepts.length > 0) && (
+            <section className="mt-5 pb-3" aria-label="回顾学到的判断">
+              <h2 className="font-display text-base font-semibold text-ink">回顾学到的判断</h2>
+              <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                {Object.entries(projects).flatMap(([id, project]) => project.concepts.map((concept) => ({ id, concept })))
+                  .sort((a, b) => b.concept.created_at.localeCompare(a.concept.created_at)).slice(0, 4).map(({ id, concept }) => (
+                    <li key={concept.id}>
+                      <button type="button" onClick={() => onOpenConcept(id, concept.id)} className="w-full rounded-xl border border-leaf-200 bg-white/80 px-3 py-2 text-left text-sm font-medium leading-snug text-leaf-800 hover:bg-leaf-50">{concept.title}</button>
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          )}
+          </div>
         </div>
       )}
     </div>

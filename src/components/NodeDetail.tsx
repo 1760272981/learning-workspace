@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import type { Concept, MarkStatus } from '../types'
+import type { Concept, MarkStatus, ProjectEvent } from '../types'
 import { isHttpUrl } from '../types'
+import { B1FruitSources, b1FruitTitle, isB1 } from './B1Evidence'
+import { EventChat } from './EventChat'
 
 interface NodeDetailProps {
   concept: Concept | null
   markStatus: MarkStatus | undefined
+  sourceEvent?: ProjectEvent
+  chatEnabled: boolean
   onClose: () => void
   onMark: (id: string, status: MarkStatus) => Promise<boolean>
   onVerify: (id: string, text: string) => Promise<boolean>
@@ -21,7 +25,9 @@ const kindColor = {
 
 const item = { hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }
 
-export function NodeDetail({ concept, markStatus, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
+export function NodeDetail({ concept, markStatus, sourceEvent, chatEnabled, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
+  const [askOpen, setAskOpen] = useState(false)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   const [verifyText, setVerifyText] = useState('')
   const [pending, setPending] = useState<string | null>(null)
 
@@ -33,7 +39,9 @@ export function NodeDetail({ concept, markStatus, onClose, onMark, onVerify, onD
     )
   }
 
-  const latest = concept.applications[concept.applications.length - 1]
+  const b1Event = sourceEvent && isB1(sourceEvent) ? sourceEvent : undefined
+  const latest = (sourceEvent && [...concept.applications].reverse().find((app) => app.output_ref === `event:${sourceEvent.id}`)) ?? concept.applications[concept.applications.length - 1]
+  const summary = b1Event ? '先看回执是从哪条路拿到的，再看你要交付的那条路有没有自己的提交和读回证据。' : latest?.judging
   const verifications = concept.verifications || []
 
   const submitVerify = async () => {
@@ -54,7 +62,7 @@ export function NodeDetail({ concept, markStatus, onClose, onMark, onVerify, onD
 
   return (
     <motion.div
-      className="panel-scroll h-full overflow-y-auto p-5 space-y-5 bg-cream"
+      className="panel-scroll h-full overflow-y-auto p-4 space-y-3 bg-cream"
       initial="hidden"
       animate="visible"
       variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.06 } } }}
@@ -70,6 +78,34 @@ export function NodeDetail({ concept, markStatus, onClose, onMark, onVerify, onD
         <button onClick={onClose} aria-label="关闭详情" className="text-leaf-700/50 hover:text-ink text-2xl leading-none ml-2 rounded-full w-8 h-8 flex items-center justify-center hover:bg-leaf-100">×</button>
       </motion.div>
 
+      <motion.section variants={item} className="space-y-3 rounded-2xl border border-leaf-100 bg-white/80 p-3 sm:p-4" aria-label="果子概览">
+        <p className="text-sm leading-relaxed text-ink">{summary || '这颗果子还没有记录判断说明。'}</p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button type="button" aria-expanded={askOpen} onClick={() => { setAskOpen((value) => !value); setSourcesOpen(false) }}
+            className="rounded-full bg-leaf-700 px-3 py-1.5 font-semibold text-white hover:bg-leaf-800">问 Qoder</button>
+          <button type="button" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen((value) => !value)}
+            className="rounded-full border border-leaf-200 bg-white px-3 py-1.5 font-semibold text-leaf-800 hover:bg-leaf-50">查看来源</button>
+        </div>
+        {askOpen && (
+          sourceEvent && chatEnabled
+            ? <EventChat key={`${concept.id}:${sourceEvent.id}`} eventId={sourceEvent.id} conceptId={concept.id} desktopFruit={Boolean(b1Event && concept.title === b1FruitTitle)} />
+            : <p role="status" className="text-sm text-leaf-800">{chatEnabled ? '这颗果子还没关联可读的项目记录，暂不能提问。' : '网页版还不能从这里向本机 Qoder 发问。'}</p>
+        )}
+        {sourcesOpen && (
+          b1Event ? <B1FruitSources event={b1Event} /> : (
+            <div className="text-sm text-leaf-800">
+              {sourceEvent && <a href={`?event=${encodeURIComponent(sourceEvent.id)}`} className="underline underline-offset-2">{sourceEvent.task_title}</a>}
+              {latest?.sources.length ? <ul className="mt-1 space-y-1">{latest.sources.map((item, i) => (
+                <li key={i}>{isHttpUrl(item.url) ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{item.title}</a> : item.title}</li>
+              ))}</ul> : !sourceEvent && <p>还没有可打开的来源。</p>}
+            </div>
+          )
+        )}
+      </motion.section>
+
+      <details className="rounded-2xl border border-leaf-100 bg-white/60 px-3 py-2">
+        <summary className="cursor-pointer text-sm font-semibold text-leaf-800">判断详解、历史与管理</summary>
+        <div className="mt-3 space-y-4">
       {latest && (
         <>
           <motion.section variants={item} className="space-y-3 rounded-2xl bg-white/70 border border-leaf-100 p-4 shadow-card">
@@ -185,6 +221,8 @@ export function NodeDetail({ concept, markStatus, onClose, onMark, onVerify, onD
           删除
         </button>
       </motion.div>
+        </div>
+      </details>
     </motion.div>
   )
 }

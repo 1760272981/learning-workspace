@@ -11,9 +11,12 @@ export function createDatabaseCore(options) {
     lw_events: [['id']],
     lw_chat: [['id']],
     lw_project_bindings: [['owner_id', 'project_id']],
+    lw_b1_desktop_chats: [['id'], ['owner_id', 'project_id']],
+    lw_b1_desktop_runs: [['id'], ['conversation_id', 'request_id']],
   }
   let queue = Promise.resolve()
   const enqueue = (run) => queue = queue.then(run, run)
+  const nullFilter = Symbol('null')
 
   function builder(table, mode, values) {
     const filters = []
@@ -25,7 +28,7 @@ export function createDatabaseCore(options) {
     const run = async () => {
       const tables = await options.read()
       const list = tables.get(table) || []
-      const matches = (row) => filters.every(([key, value]) => row[key] === value)
+      const matches = (row) => filters.every(([key, value]) => value === nullFilter ? row[key] == null : row[key] === value)
       if (mode === 'read') {
         let selected = list.filter(matches)
         if (orderBy) selected = [...selected].sort((a, b) => String(a[orderBy.column]).localeCompare(String(b[orderBy.column])) * (orderBy.ascending ? 1 : -1))
@@ -77,6 +80,7 @@ export function createDatabaseCore(options) {
       range(from, to) { range = { from, to }; return chain },
       limit(count) { maxRows = count; return chain },
       eq(column, value) { filters.push([column, value]); return chain },
+      isNull(column) { filters.push([column, nullFilter]); return chain },
       insertIfAbsent(row, opts) { values = { row, conflict: opts.onConflict.split(',').map((key) => key.trim()) }; return chain },
       update(row) { values = { row, conflict: [] }; return chain },
       delete() { return chain },

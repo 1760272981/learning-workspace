@@ -2,18 +2,23 @@
 <html lang="zh-CN">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Learning Workspace · 桌面联调</title>
+<title>Learning Workspace</title>
 <style>
-  :root{color-scheme:light dark;font:16px/1.55 system-ui,sans-serif}body{margin:0;background:Canvas;color:CanvasText}main{max-width:740px;margin:32px auto;padding:0 24px}h1{font-size:1.55rem;margin:0 0 10px}.card{padding:18px;border:1px solid GrayText;border-radius:12px;margin:20px 0}button{font:inherit;padding:7px 14px;border-radius:8px;cursor:pointer}button:disabled{cursor:default;opacity:.5}#history{list-style:none;padding:0}li{margin:14px 0;padding:12px 0;border-bottom:1px solid GrayText}p{margin:8px 0;overflow-wrap:anywhere;white-space:pre-wrap}#status{min-height:3em}
+  :root{color-scheme:light dark;font:16px/1.55 system-ui,sans-serif}body{margin:0;background:Canvas;color:CanvasText}main{max-width:780px;margin:28px auto;padding:0 22px}h1{font-size:1.5rem;margin:0 0 10px}.card{padding:18px;border:1px solid GrayText;border-radius:12px;margin:18px 0}button{font:inherit;padding:7px 14px;border-radius:8px;cursor:pointer}button:disabled{cursor:default;opacity:.5}button:focus-visible{outline:2px solid #54aa7c;outline-offset:2px}[hidden]{display:none!important}#history{list-style:none;padding:0}li{margin:14px 0;padding:12px 0;border-bottom:1px solid GrayText}p{margin:8px 0;overflow-wrap:anywhere;white-space:pre-wrap}#status{min-height:3em}
+  #workspace{display:flex;flex-direction:column;height:100vh}#workspace-status{margin:12px 16px}#workspace-frame{flex:1;min-height:0;width:100%;border:0}
 </style>
-<main>
-  <h1>Learning Workspace · 桌面联调</h1>
-  <p>仅发送合成问题。不读取项目、不改开发会话。Qoder 必须把真实回答经 MCP 写回这里，收到后才可发起追问。</p>
+<main id="probe" hidden>
+  <h1>Learning Workspace · 桌面教学</h1>
   <section class="card" aria-label="宿主问答探针">
+    <p>仅发送合成问题。不读取项目、不改开发会话。Qoder 必须把真实回答经 MCP 写回这里，收到后才可发起追问。</p>
     <p id="status" role="status">正在连接 Qoder…</p>
     <button id="ask" type="button" disabled>发送首问</button>
     <ol id="history" aria-label="本页收到的回答" aria-live="polite"></ol>
   </section>
 </main>
+<section id="workspace" aria-label="Learning Workspace">
+  <p id="workspace-status" role="status">正在连接 Qoder…</p>
+  <iframe id="workspace-frame" title="Learning Workspace" referrerpolicy="no-referrer" hidden></iframe>
+</section>
 <script>/* APP_SCRIPT */</script>
 </html>

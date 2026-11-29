@@ -78,7 +78,12 @@ try {
   await cloud.connect(transport(cloudFile, 'https://example.invalid'))
   check((await call(cloud, 'read_learning_questions')).error === 'chat_bridge_local_only', '云配置不读取本地问题')
   check((await call(cloud, 'answer_learning_question', args)).error === 'chat_bridge_local_only' && !existsSync(cloudFile), '云配置不写本地回答或创建本地文件')
-  const calls: { question: string; history: { text: string }[]; record: { title: string } }[] = []
+  const calls: {
+    question: string
+    history: { role: string; text: string }[]
+    record: { title: string; verifications: { item: string; status: string }[] }
+    fruit?: { title: string; judgment: string; supporting_notes: string; consequence: string; verification_action: string }
+  }[] = []
   let unblock: () => void = () => {}
   const barrier = new Promise<void>((done) => { unblock = done })
   const auto = createLocalServer({ db, port: 0, agents: { example: {
@@ -86,7 +91,8 @@ try {
     async listModels() { return [{ id: 'test-model', label: 'Test model' }] },
     async answer(context: typeof calls[number], model: string) {
       calls.push(context)
-      if (context.question === '暂时失败' && calls.filter((c) => c.question === '暂时失败').length === 1) throw new Error('agent_timeout')
+      if (['暂时失败', '果实暂时失败'].includes(context.question)
+        && calls.filter((c) => c.question === context.question).length === 1) throw new Error('agent_timeout')
       if (context.question === '新问题') await barrier
       assert.equal(model, 'test-model')
       return { text: `答：${context.question}`, model: 'reported-test-model' }
@@ -101,9 +107,14 @@ try {
     const post = (route: string, body: Record<string, unknown>) => fetch(`${origin}/api/${route}`, {
       method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ event_id: eventId, ...body }),
     })
-    const waitFor = async (predicate: (t: { messages: any[]; agent: { busy: boolean } | null }) => boolean) => {
+    const getChat = (conceptId?: string) => fetch(`${origin}/api/chat?${new URLSearchParams({
+      event_id: eventId, ...(conceptId === undefined ? {} : { concept_id: conceptId }),
+    })}`)
+    const waitFor = async (predicate: (t: { messages: any[]; agent: { busy: boolean } | null }) => boolean, conceptId?: string) => {
       for (let retry = 0; retry < 80; retry++) {
-        const state = await (await fetch(`${origin}/api/chat?event_id=${eventId}`)).json()
+        const response = await getChat(conceptId)
+        assert.equal(response.status, 200)
+        const state = await response.json()
         if (predicate(state)) return state
         await delay(25)
       }
@@ -129,6 +140,114 @@ try {
     check((await post('chat/retry', { question_id: failed.question_id })).status === 202, '失败后可重试原问题')
     const retried = await waitFor((t) => t.agent?.busy === false && t.messages.some((m) => m.question_id === failed.question_id))
     check(retried.messages.filter((m: { text: string }) => m.text === '暂时失败').length === 1, '重试不复制用户问题')
+
+    const outputRef = `event:${eventId}`
+    const latestCall = () => calls[calls.length - 1]
+    const addFruit = async (title: string, ownerId: string = LOCAL_OWNER, projectId = 'p', ref = outputRef) => {
+      const id = crypto.randomUUID()
+      const createdAt = '2026-11-01T00:00:00.000Z'
+      const concept = await db.from('lw_concepts').insertIfAbsent({
+        id, owner_id: ownerId, project_id: projectId, title, created_at: createdAt,
+      }, { onConflict: 'id' }).select('id')
+      assert.equal(concept.data?.length, 1)
+      const application = await db.from('lw_applications').insertIfAbsent({
+        id: crypto.randomUUID(), concept_id: id, output_ref: ref, created_at: createdAt, received_at: createdAt,
+        judging: `${title}的判断`, evidence: '学习笔记 https://private.invalid/note?token=test',
+        consequence: '影响范围', verify_action: '验'.repeat(750),
+        sources: [{ title: '非公开来源', url: 'https://private.invalid/source?token=test' }],
+      }, { onConflict: 'id' }).select('id')
+      assert.equal(application.data?.length, 1)
+      return id
+    }
+    const fruitA = await addFruit('果实甲')
+    const fruitB = await addFruit('果实乙')
+    const wrongLink = await addFruit('错误关联', LOCAL_OWNER, 'p', `${outputRef}:extra`)
+    const wrongOwner = await addFruit('其他账号', 'other')
+    const wrongProject = await addFruit('其他项目', LOCAL_OWNER, 'q')
+    const unrelated = await db.from('lw_applications').insertIfAbsent({
+      id: crypto.randomUUID(), concept_id: fruitA, output_ref: 'event:another',
+      judging: '更新但不相关的判断', created_at: '2026-11-02T00:00:00.000Z',
+    }, { onConflict: 'id' }).select('id')
+    assert.equal(unrelated.data?.length, 1)
+    const callsBeforeDenials = calls.length
+    for (const conceptId of [wrongLink, wrongOwner, wrongProject, crypto.randomUUID()]) {
+      const denied = await post('ask', { question: '错误范围不入库', concept_id: conceptId })
+      const deniedRead = await getChat(conceptId)
+      assert.equal(denied.status, 404)
+      assert.equal((await denied.json()).error, 'concept_not_linked')
+      assert.equal(deniedRead.status, 404)
+    }
+    const invalidAsk = await post('ask', { question: '错误范围不入库', concept_id: 42 })
+    const rejectedRows = await db.from('lw_chat').select('id').eq('text', '错误范围不入库')
+    check(invalidAsk.status === 400 && (await getChat(' ')).status === 400
+      && calls.length === callsBeforeDenials && rejectedRows.data?.length === 0,
+      '拒绝无效范围、非精确关联、跨账号及跨项目知识，不保存问题或调用模型')
+
+    const askFruit = async (conceptId: string, question: string) => {
+      const response = await post('ask', { concept_id: conceptId, question, fruit: { title: '伪造标题' }, application: { judging: '伪造判断' } })
+      assert.equal(response.status, 202)
+      return (await response.json()).question_id as string
+    }
+    const answered = (questionId: string, conceptId?: string) => waitFor(
+      (t) => t.agent?.busy === false && t.messages.some((m) => m.role === 'agent' && m.question_id === questionId), conceptId,
+    )
+    const a1 = await askFruit(fruitA, '甲的第一问')
+    await answered(a1, fruitA)
+    const aContext = latestCall()!
+    check(aContext.fruit?.title === '果实甲' && aContext.fruit.judgment === '果实甲的判断'
+      && aContext.fruit.supporting_notes.startsWith('学习笔记') && aContext.fruit.verification_action.length === 700
+      && !JSON.stringify(aContext).includes('private.invalid') && !JSON.stringify(aContext).includes('非公开来源')
+      && aContext.record.verifications[0].status === 'unverified'
+      && aContext.history.length === 0, '果实上下文取精确匹配的库内应用，限制长度，不发送来源链接或继承主线程历史')
+    const b1 = await askFruit(fruitB, '乙的第一问')
+    const bThread = await answered(b1, fruitB)
+    check(latestCall()?.fruit?.title === '果实乙' && latestCall()?.history.length === 0
+      && bThread.messages.map((m: { id: string }) => m.id).join() === `${b1},answer:${b1}`, '同一事件的另一果实只有自己的上下文及问答')
+    const a2 = await askFruit(fruitA, '甲的第二问')
+    const aThread = await answered(a2, fruitA)
+    check(latestCall()?.fruit?.title === '果实甲'
+      && latestCall()?.history.map((m) => m.text).join() === '甲的第一问,答：甲的第一问'
+      && aThread.messages.map((m: { id: string }) => m.id).join() === `${a1},answer:${a1},${a2},answer:${a2}`,
+      '果实追问只继承同一果实的已答问答，读取时两条问答均成对返回')
+
+    const otherProvider = await insertQuestion(db, { ownerId: LOCAL_OWNER, eventId, projectId: 'p', conceptId: fruitA, provider: 'other', text: '另一提供方的问题' })
+    await insertAnswer(db, { ownerId: LOCAL_OWNER, questionId: otherProvider.id, text: '另一提供方的回答', runtime: { provider: 'other', model: 'other-model' } })
+    const fruitFailed = await askFruit(fruitA, '果实暂时失败')
+    await waitFor((t) => t.messages.some((m) => m.id === fruitFailed && m.state === 'failed'), fruitA)
+    const failureContext = latestCall()!
+    const deniedRetry = await post('chat/retry', { concept_id: fruitB, question_id: fruitFailed })
+    check(deniedRetry.status === 404 && (await deniedRetry.json()).error === 'question_not_found'
+      && (await post('chat/retry', { concept_id: fruitA, question_id: failed.question_id })).status === 404,
+      '重试拒绝替换原问题的范围，包括把主线程问题移入果实')
+    const update = await db.from('lw_applications').update({ output_ref: 'event:removed', judging: '甲的已更新判断' })
+      .eq('concept_id', fruitA).eq('output_ref', outputRef).select('id')
+    assert.equal(update.data?.length, 1)
+    check((await post('chat/retry', { question_id: fruitFailed })).status === 404, '重试重新校验存储的果实关联')
+    const restored = await db.from('lw_applications').update({ output_ref: outputRef })
+      .eq('concept_id', fruitA).eq('output_ref', 'event:removed').select('id')
+    assert.equal(restored.data?.length, 1)
+    check((await post('chat/retry', { question_id: fruitFailed, question: '伪造的重试问题' })).status === 202, '重试可省略果实 ID，从原问题恢复范围')
+    const fruitRetried = await answered(fruitFailed, fruitA)
+    const retryContext = latestCall()!
+    check(retryContext.question === '果实暂时失败' && retryContext.fruit?.judgment === '甲的已更新判断'
+      && failureContext.history.map((m) => m.text).join() === '甲的第一问,答：甲的第一问,甲的第二问,答：甲的第二问'
+      && JSON.stringify(failureContext.history) === JSON.stringify(retryContext.history)
+      && fruitRetried.messages.filter((m: { id: string; question_id: string }) => m.id === fruitFailed || m.question_id === fruitFailed).length === 2
+      && (await post('chat/retry', { concept_id: fruitA, question_id: fruitFailed })).status === 200,
+      '重试加载最新的存储上下文及同提供方前文，保留原始问题且不重复写入')
+
+    const ordinary = await post('ask', { question: '回到事件主线程' })
+    assert.equal(ordinary.status, 202)
+    const ordinaryThread = await answered((await ordinary.json()).question_id)
+    check(!latestCall()?.fruit && latestCall()?.history.map((m) => m.text).join()
+      === '新问题,答：新问题,那这一步呢？,答：那这一步呢？,暂时失败,答：暂时失败'
+      && !ordinaryThread.messages.some((m: { id: string; question_id: string }) => [a1, a2, b1, fruitFailed, otherProvider.id].some((fruitId) =>
+        m.id === fruitId || m.question_id === fruitId)), '事件主线程读写和模型历史不混入果实问答')
+    const manual = await insertQuestion(db, { ownerId: LOCAL_OWNER, eventId, projectId: 'p', text: '人工问题' })
+    const manualPending = await call(local, 'read_learning_questions', { event_id: eventId })
+    const manualHistory = manualPending.questions.find((q: { id: string }) => q.id === manual.id)?.recent_messages
+    check(manualHistory?.at(-1)?.text === '答：回到事件主线程' && !manualHistory.some((m: { text: string }) => /甲的|乙的|果实|另一提供方/.test(m.text)),
+      'MCP 手动问题仍可读取，不混入果实前文')
   } finally {
     unblock()
     await new Promise<void>((done) => auto.close(() => done()))

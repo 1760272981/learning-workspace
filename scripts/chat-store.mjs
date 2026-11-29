@@ -1,7 +1,7 @@
 // 页面问答桥（仅本地）：lw_chat 行结构与读写规则的单一来源。
 // 纯 JS，供 scripts/local-server.mjs 与 mcp/local.ts 共用；类型声明见 chat-store.d.mts。
 // 行结构：{id, owner_id, project_id, event_id, role:'user'|'agent', question_id, text, created_at}
-//   - 用户行 question_id=null；agent 行 question_id 指向用户行 id。
+//   - 用户行 question_id=null，可带 concept_id；agent 行通过 question_id 继承问题的范围。
 //   - 一条用户问题最多一条 agent 回答；重复同文回答返回 duplicate，不产生新行。
 
 export const QUESTION_MAX_LENGTH = 2000
@@ -26,8 +26,9 @@ async function readRows(db, filters) {
   return data
 }
 
-export async function insertQuestion(db, { ownerId, projectId, eventId, text, provider }) {
-  if (!nonEmpty(ownerId) || !nonEmpty(projectId) || !nonEmpty(eventId)) throw new ChatBusinessError('invalid_input')
+export async function insertQuestion(db, { ownerId, projectId, eventId, text, provider, conceptId }) {
+  if (!nonEmpty(ownerId) || !nonEmpty(projectId) || !nonEmpty(eventId)
+    || (conceptId !== undefined && !nonEmpty(conceptId))) throw new ChatBusinessError('invalid_input')
   if (!nonEmpty(text) || text.trim().length > QUESTION_MAX_LENGTH) throw new ChatBusinessError('invalid_question')
   const row = {
     id: crypto.randomUUID(),
@@ -37,6 +38,7 @@ export async function insertQuestion(db, { ownerId, projectId, eventId, text, pr
     role: 'user',
     question_id: null,
     ...(provider ? { provider } : {}),
+    ...(conceptId ? { concept_id: conceptId } : {}),
     text: text.trim(),
     created_at: new Date().toISOString(),
   }
@@ -74,12 +76,24 @@ export async function insertAnswer(db, { ownerId, questionId, text, source, runt
   return { status: 'duplicate', answer_id: existing.id, question_id: questionId }
 }
 
-// 按 created_at 升序返回本 owner + 事件的全部消息；用户行带 answered 标记。
-export async function listChat(db, { ownerId, eventId }) {
-  if (!nonEmpty(ownerId) || !nonEmpty(eventId)) throw new ChatBusinessError('invalid_input')
+export async function findChatQuestion(db, { ownerId, eventId, questionId }) {
+  const scope = [['owner_id', ownerId], ['event_id', eventId]]
+  const [question] = await readRows(db, [...scope, ['role', 'user'], ['id', questionId]])
+  if (!question) return null
+  const replies = await readRows(db, [...scope, ['role', 'agent'], ['question_id', question.id]])
+  return { ...question, answered: replies.length > 0 }
+}
+
+// 无 conceptId 时只读事件主线程；回答的范围由原问题决定。
+export async function listChat(db, { ownerId, eventId, conceptId }) {
+  if (!nonEmpty(ownerId) || !nonEmpty(eventId)
+    || (conceptId !== undefined && !nonEmpty(conceptId))) throw new ChatBusinessError('invalid_input')
   const rows = await readRows(db, [['owner_id', ownerId], ['event_id', eventId]])
-  const answeredIds = new Set(rows.filter((r) => r.role === 'agent').map((r) => r.question_id))
-  return [...rows]
+  const questions = rows.filter((r) => r.role === 'user' && (r.concept_id ?? undefined) === conceptId)
+  const questionIds = new Set(questions.map((r) => r.id))
+  const replies = rows.filter((r) => r.role === 'agent' && questionIds.has(r.question_id))
+  const answeredIds = new Set(replies.map((r) => r.question_id))
+  return [...questions, ...replies]
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))
       || (a.role === b.role ? 0 : a.role === 'user' ? -1 : 1)
       || String(a.id).localeCompare(String(b.id)))
@@ -107,7 +121,7 @@ export async function listPendingQuestions(db, { ownerId, projectId, eventId }) 
   const answers = await readRows(db, [['owner_id', ownerId], ['role', 'agent']])
   const answeredIds = new Set(answers.map((r) => r.question_id))
   return questions
-    .filter((q) => !q.provider && !answeredIds.has(q.id))
+    .filter((q) => !q.concept_id && !q.provider && !answeredIds.has(q.id))
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)))
     .map((q) => ({
       id: q.id,

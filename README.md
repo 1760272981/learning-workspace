@@ -12,12 +12,16 @@
 
 需要 Node.js 24 或更高版本。
 
+**最省事的方式**：双击仓库根目录的 `双击启动.bat`（Windows）或 `双击启动.command`（Mac/Linux）。脚本会自动检查 Node、首次自动安装依赖、起服务并弹出浏览器。Mac 若提示无法执行，先在终端跑一次 `chmod +x 双击启动.command`。
+
+习惯命令行就用：
+
 ```bash
 npm install
 npm run local
 ```
 
-浏览器打开 <http://localhost:8787>。页面会显示“本地模式 · 无需登录”，项目记录读写不需要账号、密码或令牌。
+浏览器打开 <http://localhost:8787>（在终端里运行时服务就绪也会自动弹浏览器；不想弹设 `LW_NO_OPEN=1`）。页面会显示“本地模式 · 无需登录”，项目记录读写不需要账号、密码或令牌。
 
 - 网页和 MCP 默认共用 `local-data/lw-local-db.json`。
 - 数据文件、锁目录和构建产物都不会进 Git。
@@ -91,6 +95,7 @@ MCP 使用 stdio。下面是配置结构示例，路径必须换成自己电脑�
 - `scripts/db-core.mjs`：内存库与文件库共用的查询核心。
 - `scripts/file-db.mjs`：JSON 文件持久化与原子写。
 - `scripts/local-server.mjs`：本地网页、静态资源和业务路由。
+- `双击启动.bat` / `双击启动.command`：双击起服务并弹浏览器（检 Node、首次装依赖）。
 - `mcp/`：stdio MCP；本地直调同一 handler，云端使用个人 Bearer 令牌。
 - `src/`：React 树界面、登录/本地模式与未登录入口页。
 - `public/setup-prompt.txt`：唯一安装提示词来源。

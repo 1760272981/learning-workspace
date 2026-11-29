@@ -68,14 +68,15 @@ Learning Workspace 是一个给"用 AI 做项目的大学生"的学习工作台�
 - 逐轮验收：每版由我在真实浏览器/真实请求确认后才进入下一步。
 
 过程截图凭证（附件，按序插入）：
-1. 沙箱免登录入口页（三卡片+提示词复制框）——〈主会话浏览器实测截图，待最终重发布后补〉
-2. 沙箱演示账号登录后的知识树（含一条真实提交）——〈同上〉
-3. 本地壳 npm run local 后的树（含 MCP 提交的真实学习点）——〈同上〉
-4. 旧站我们真实树公开只读——evidence/deploy-public-1440.png（历史截图，树内容已随云端迁移变化，必要时重截）
-5. 「记录知识」三问提交表单——scripts/verify-modal.png（历史）
-6. 验收徽标与统计——scripts/verify-verified.png（历史）
-7. 移动端底部详情面板——scripts/verify-mobile-sheet.png（历史）
-8. 〈补充：Qoder 对话/子代理工作过程截图（开发、调试、部署各 1–2 张），由负责人从 Qoder 界面截取〉
+1. `evidence/forum-1-landing.png` — 沙箱免登录入口页全页（三卡片+演示凭据+真实仓库链接+提示词复制框，2026-11-25 线上实测截取）。
+2. `evidence/forum-2-sandbox-demo.png` — 演示账号 demo 登录后的沙箱界面（诚实空树+工具栏；空树是正常起点，评委自行提交真实学习点）。
+3. `evidence/forum-3-local-kit.png` — 本地壳 npm run local 后的树（含两条经 MCP 提交的本项目真实学习点：平台机制/幂等分支）。
+4. `evidence/forum-4-oldsite.png` — 旧站我们真实树公开只读（待负责人手动添加真实学习点后截取）。
+5. `evidence/forum-5-repo.png` / `forum-5-repo-full.png` — 公开 GitHub 仓库页与 README 全页。
+6. 「记录知识」三问提交表单——scripts/verify-modal.png（历史版本界面，必要时重截）。
+7. 验收徽标与统计——scripts/verify-verified.png（历史）。
+8. 移动端底部详情面板——scripts/verify-mobile-sheet.png（历史）。
+9. 〈补充：Qoder 对话/子代理工作过程截图（开发、调试、部署各 1–2 张），由负责人从 Qoder 界面截取〉
 
 评估与自测凭证：evidence/eval-record.md、docs/acceptance-summary.md（含全部请求编号指向 handover）。
 

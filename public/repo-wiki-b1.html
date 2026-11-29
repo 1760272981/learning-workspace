@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B1 引用原文 · Repo Wiki</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --line: #8885;
+      --muted: #777;
+      --accent: #2f6f4e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto;
+      padding: 1.25rem;
+      max-width: 50rem;
+      font: 16px/1.65 system-ui, sans-serif;
+      overflow-wrap: anywhere;
+    }
+    h1 { font-size: 1.6rem; }
+    h2 { line-height: 1.35; }
+    h3 { margin-bottom: .35rem; font-size: 1rem; }
+    a { color: inherit; text-underline-offset: .2em; }
+    code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+    .back-link {
+      display: inline-block;
+      margin: .25rem 0 1rem;
+      padding: .5rem .8rem;
+      border: 1px solid var(--accent);
+      border-radius: .5rem;
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .back-link:hover { text-decoration: underline; }
+    .source-meta { color: var(--muted); font-size: .875rem; }
+    .section-return { margin: .35rem 0 .5rem; font-size: .9rem; }
+    .relation { margin: .65rem 0; padding: .6rem .75rem; border-left: 3px solid var(--accent); background: #8881; }
+    details { margin-top: .75rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .5rem; }
+    summary { width: fit-content; cursor: pointer; font-weight: 700; }
+    summary:focus-visible { outline: 2px solid #54aa7c; outline-offset: .2rem; }
+    details[open] summary { margin-bottom: .65rem; }
+    article { border-top: 1px solid var(--line); padding: 1rem 0; }
+    article:target { outline: 2px solid #54aa7c; outline-offset: .35rem; }
+    .wiki-list { padding-left: 1.35rem; }
+    .wiki-list li + li { margin-top: .3rem; }
+    .wiki-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: .65rem 0; font-size: .92rem; }
+    .wiki-table th, .wiki-table td { border: 1px solid var(--line); padding: .55rem; text-align: left; vertical-align: top; }
+    .wiki-table thead th { font-weight: 700; }
+    @media (max-width: 44rem) {
+      .wiki-table, .wiki-table tbody, .wiki-table tr, .wiki-table th, .wiki-table td { display: block; width: 100%; }
+      .wiki-table thead {
+        position: absolute !important;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+      .wiki-table tbody tr { border: 1px solid var(--line); border-radius: .5rem; margin: .75rem 0; overflow: hidden; }
+      .wiki-table tbody th, .wiki-table tbody td {
+        display: grid;
+        grid-template-columns: minmax(4.75rem, 34%) minmax(0, 1fr);
+        gap: .65rem;
+        border: 0;
+        border-top: 1px solid var(--line);
+        padding: .6rem .7rem;
+      }
+      .wiki-table tbody tr > :first-child { border-top: 0; }
+      .wiki-table tbody th::before, .wiki-table tbody td::before { content: attr(data-label); color: var(--muted); font-weight: 700; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>B1 引用原文 · Repo Wiki</h1>
+    <p><a class="back-link" href="./?event=c71fc2a8-70bb-8a74-b447-7d4429121f72">返回 B1</a></p>
+    <p>以下两段内容取自 Qoder Repo Wiki 的读取接口，原文内容未改写。Wiki 为 <strong>repo-wiki-b1</strong>（简体中文），生成时对应仓库提交 <code>17e2188b87ecbe9cd76b6d218aa082a191de6993</code>。这是机制和测试设计说明，不是 B1 本次的执行输出；它不能证明真实 Qoder 连接器提交或云端读回已经完成。</p>
+
+    <article id="stdio-entry">
+      <h2>标准协议与服务入口</h2>
+      <p class="source-meta">原文：MCP 集成与工具参考 › 核心组件 › 标准协议与服务入口 · 17e2188 · 第 72–83 行</p>
+      <p class="section-return"><a href="./?event=c71fc2a8-70bb-8a74-b447-7d4429121f72">返回 B1</a></p>
+      <p class="relation">脚本和 Qoder 连接器可能使用同一个 MCP 服务入口，但脚本跑通不等于 Qoder 连接器已经提交。应在真实 Qoder 会话里提交，并用新回执中的事件 ID 回到同一个本地 Workspace 核对。</p>
+      <details>
+        <summary>展开原文</summary>
+        <p><code>mcp/server.ts</code> 通过 <code>McpServer</code> 注册工具，并声明服务名称为 <code>learning-workspace</code>、版本为 <code>0.1.0</code>。每个工具的返回值都经过 <code>reply()</code> 包装，把普通对象转成 MCP text content，使 Agent 能读取结构化 JSON。</p>
+        <p>关键行为：</p>
+        <ul class="wiki-list">
+          <li>服务名：<code>learning-workspace</code></li>
+          <li>版本号：<code>0.1.0</code></li>
+          <li>传输方式：<code>StdioServerTransport</code>，用于与父进程的标准输入输出通信</li>
+          <li>输入类型来源于 <code>shared/model.ts</code> 中的 <code>ProjectUpdateInput</code> 与 <code>SubmitInput</code></li>
+        </ul>
+        <h3>章节来源</h3>
+        <ul class="wiki-list">
+          <li><code>mcp/server.ts:1-30</code></li>
+          <li><code>mcp/server.ts:241-245</code></li>
+        </ul>
+      </details>
+    </article>
+
+    <article id="cloud-contract">
+      <h2><code>test-mcp-cloud.ts</code>：云端提交契约测试</h2>
+      <p class="source-meta">原文：测试与验证 › 详细测试分析 › test-mcp-cloud.ts：云端提交契约测试 · 17e2188 · 第 190–206 行</p>
+      <p class="section-return"><a href="./?event=c71fc2a8-70bb-8a74-b447-7d4429121f72">返回 B1</a></p>
+      <p class="relation">这里通过注入 <code>fetchImpl</code> 模拟请求，不能证明真实云端已经提交。需要在目标云环境实际提交，再用同一个事件 ID 从云端读回核对。</p>
+      <details>
+        <summary>展开原文</summary>
+        <ul class="wiki-list">
+          <li><strong>被测函数</strong>：<code>submitToCloud</code>，通过 <code>fetchImpl</code> 替换实际网络。</li>
+          <li>
+            <p><strong>案例矩阵</strong>：</p>
+            <table class="wiki-table" aria-label="云端提交契约测试案例矩阵">
+              <thead>
+                <tr>
+                  <th scope="col">编号</th>
+                  <th scope="col">场景</th>
+                  <th scope="col">输入要点</th>
+                  <th scope="col">期望</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-1</th>
+                  <td data-label="场景">正确提交</td>
+                  <td data-label="输入要点"><code>Authorization: Bearer &lt;token&gt;</code>，<code>Origin</code> 来自 apiBase，<code>action=submit</code>，POST</td>
+                  <td data-label="期望"><code>accepted</code></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-2</th>
+                  <td data-label="场景">超时/中止</td>
+                  <td data-label="输入要点">fetch 抛出 <code>TimeoutError</code></td>
+                  <td data-label="期望"><code>pending=true</code>，文本含“不要自动重发”</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-3</th>
+                  <td data-label="场景">网关 5xx</td>
+                  <td data-label="输入要点">Response 503</td>
+                  <td data-label="期望"><code>pending</code></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-4</th>
+                  <td data-label="场景">403 禁止</td>
+                  <td data-label="输入要点">Response 403</td>
+                  <td data-label="期望"><code>failed</code>，error=forbidden，不泄露 token</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-5</th>
+                  <td data-label="场景">非法 API base</td>
+                  <td data-label="输入要点"><code>file:///tmp/not-an-api</code></td>
+                  <td data-label="期望">不调 fetch，返回 <code>failed</code> 与 <code>invalid_lw_api_base</code></td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-6</th>
+                  <td data-label="场景">密钥模式</td>
+                  <td data-label="输入要点">传 <code>writeKey</code>，不设 <code>userToken</code></td>
+                  <td data-label="期望">带 <code>x-lw-write-key</code>，不带 Authorization</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-label="编号">Cloud-7</th>
+                  <td data-label="场景">令牌优先</td>
+                  <td data-label="输入要点">同时配置 <code>userToken</code> 与 <code>writeKey</code></td>
+                  <td data-label="期望">仍用 Authorization bearer</td>
+                </tr>
+              </tbody>
+            </table>
+          </li>
+          <li><strong>隔离方式</strong>：全部请求经由参数 <code>fetchImpl</code> 拦截，不访问真实网络。</li>
+          <li><strong>关键位置</strong>：<code>scripts/test-mcp-cloud.ts:1-107</code></li>
+        </ul>
+        <p><strong>Section sources</strong></p>
+        <ul class="wiki-list">
+          <li><code>scripts/test-mcp-cloud.ts:1-107</code></li>
+        </ul>
+      </details>
+    </article>
+  </main>
+</body>
+</html>
