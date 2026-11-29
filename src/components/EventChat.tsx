@@ -262,10 +262,10 @@ export function EventChat({ eventId, conceptId, desktopFruit = false, open: cont
   const isFollowup = messages.some((m) => m.role === 'agent' && (desktop ? m.provider === B1_DESKTOP_PROVIDER : m.provider !== B1_DESKTOP_PROVIDER))
 
   return (
-    <section className="mt-3 rounded-xl border border-leaf-200 bg-white/80" aria-label="项目问答">
+    <section className="mt-3 rounded-xl border border-leaf-200 bg-white/80" aria-label={conceptId ? '果子问答' : '项目记录问答'}>
       <button type="button" onClick={toggleOpen} aria-expanded={open}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-semibold text-leaf-800">
-        <span>{conceptId ? '这颗果子的问答' : '还有疑问？问 Qoder'}</span>
+        <span>{conceptId ? '这颗果子的问答' : '项目记录问答'}</span>
         <span className="text-xs font-normal text-leaf-700">{open ? '收起' : conceptId ? '查看状态' : '展开'}</span>
       </button>
       {!open && conceptId && (
@@ -280,6 +280,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false, open: cont
           {thread ? (
             <>
             <p className="mb-2 text-xs leading-relaxed text-leaf-800" role="status">{chatStatus.text}</p>
+            {!conceptId && <p className="mb-2 text-xs leading-relaxed text-leaf-700">这里问的是整条项目记录，不是某颗果子的专属问答；没有自身关联学习点时，也不会借用其他果子的上下文。</p>}
             {messages.length > 0 && <p className="mb-2 text-xs leading-relaxed text-leaf-700">已保存历史保留当时表述；当前能否发新问题以上方状态和项目记录为准。</p>}
             {desktop ? <details className="rounded-xl bg-leaf-50 px-3 py-2 text-xs leading-relaxed text-leaf-800">
               <summary className="cursor-pointer font-semibold">问答设置</summary>

@@ -26,6 +26,50 @@ const fmtTime = (iso: string) => {
 
 const truncate = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
 
+const MVP_EVENT_ID = 'c65cab5c-38ba-80e0-bd49-3fbb82ec12b9'
+const mvpPayloadSource = 'https://github.com/1760272981/learning-workspace/blob/5bca488/evidence/project-update-mvp.json'
+const mvpHandoverSource = 'https://github.com/1760272981/learning-workspace/blob/5bca488/docs/handover.md?plain=1#L188-L188'
+
+function isMvpEvent(event: ProjectEvent) {
+  return event.id === MVP_EVENT_ID && event.project_id === 'learning-workspace'
+    && event.task_id === 'project-update-mvp' && event.run_id === 'run-2026-11-26-1'
+    && event.source_revision?.ref === 'ws-2026-11-26-b1fix'
+}
+
+function MvpEventReading({ event, explanations, onOpenConcept }: {
+  event: ProjectEvent
+  explanations: { concept: Concept; application: Concept['applications'][number] }[]
+  onOpenConcept: (id: string) => void
+}) {
+  return (
+    <section className="mt-3 rounded-xl border border-leaf-200 bg-leaf-50/70 p-3" aria-label="第二个真实案例短读">
+      <h4 className="text-sm font-semibold text-leaf-800">先读这一条：重复提交一次，系统怎么知道该返回原记录？</h4>
+      <p className="mt-1 text-sm leading-relaxed text-ink">系统用 <strong>owner + project + task_id + run_id</strong> 认定同一轮任务。同一身份再次提交时，内容指纹相同就返回原事件；内容变了就返回 <code>conflict</code>，不覆盖旧记录。</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <article className="rounded-xl border border-leaf-200 bg-white/85 p-3 text-xs leading-relaxed">
+          <h5 className="font-semibold text-leaf-800">这条记录自己的证据</h5>
+          <p className="mt-1">版本 <code>{event.source_revision?.ref}</code> 自报 <code>test:updates</code> 41 项、既有套件回归、构建和本地页面结构验证通过；详情见下方原始字段。</p>
+        </article>
+        <article className="rounded-xl border border-slate-200 bg-white/85 p-3 text-xs leading-relaxed">
+          <h5 className="font-semibold text-slate-700">这条记录自己的待查</h5>
+          <p className="mt-1">详情页指针交互、Qoder 连接器实连、云端迁移与真实提交读回仍待验；不能借 B1 的脚本或 Wiki 结论补齐。</p>
+        </article>
+      </div>
+      <div className="mt-2 text-xs text-leaf-800">
+        {explanations.length > 0 ? (
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {explanations.map(({ concept }) => <button key={concept.id} type="button" onClick={() => onOpenConcept(concept.id)} className="underline underline-offset-2">自身关联学习点：{concept.title}</button>)}
+          </div>
+        ) : <p>当前没有学习点通过 <code>output_ref</code> 关联这条事件，也没有第二案例专属 Wiki。这里只读项目记录；下方项目记录问答不是某颗果子的专属问答。</p>}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-leaf-800">
+        <a href={mvpPayloadSource} target="_blank" rel="noreferrer" className="underline underline-offset-2">原始事件载荷</a>
+        <a href={mvpHandoverSource} target="_blank" rel="noreferrer" className="underline underline-offset-2">历史交接第 188 行</a>
+      </div>
+    </section>
+  )
+}
+
 function cardPendingItem(event: ProjectEvent) {
   if (isB1(event)) return '云端提交与读回仍待验；后续本机连接器记录的原始回执与提交当时读回待核对。'
   const unverified = event.verifications.filter((v) => v.status === 'unverified')
@@ -144,6 +188,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
     requestAnimationFrame(() => explainRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
   }
   const b1 = isB1(event)
+  const mvp = isMvpEvent(event)
   const b1Fruit = b1 ? explanations.find(({ concept }) => concept.title === b1FruitTitle)?.concept : undefined
   const verifiedItems = event.verifications.filter((v) => v.status === 'verified')
   const staleVerified = event.verifications.filter((v) => v.status === 'verified' && verificationFreshness(v, event) === 'stale')
@@ -195,6 +240,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
       )}
 
       {b1 && <B1NextChecks connectorEvent={connectorEvent} onOpenFruit={b1Fruit ? () => onOpenConcept(b1Fruit.id) : undefined} />}
+      {mvp && <MvpEventReading event={event} explanations={explanations} onOpenConcept={onOpenConcept} />}
 
       {!b1 && verifiedItems.length > 0 && (
         <Section title="验证记录与证据" hint="字段完整的记录才标为本版本实测">

@@ -49,6 +49,16 @@ const B1_RETAINED_SUBMISSION = Object.freeze({
   kind: '历史留存记录（非独立原始回执文件）',
   text: '2026-11-26 由 scripts/submit-update.ts 脚本直连真实 MCP stdio 服务提交 B1 事件；重复提交返回原事件；MCP、网页 API、页面刷新三通道按同一事件 ID 读回一致。这不是 Qoder 连接器实连，也不是重新提交；原始提交载荷见 evidence/project-update-b1-fix.json。',
 })
+const B1_LEARNING_FOCUS = Object.freeze({
+  display_question: '为什么我保存成功，队友却看不到？',
+  plain_mechanism: '保存成功只说明该入口收下写入。早先云端地址已配但缺凭证时可能静默改写本机，Agent 报成功而队友仍从云端读；修复后三个 MCP 工具明确返回 cloud_credentials_missing，不自动改存本机。',
+  current_evidence_boundary: {
+    local_config_guard: '本机配置守卫与 MCP 回归已验证，引用 [B1-V1]、[B1-V2]。',
+    production_cloud: '真实目标云端提交与同 ID 读回仍未验证，引用 [B1-V4]；不得声称生产云端已部署或已验证。',
+    normal_local_mode: '正常本机模式仍写本机；只有云端地址已配但缺凭证才触发该守卫。',
+  },
+  takeaway: '先查写到哪，再看页面从哪读。',
+})
 const appOnly = { ui: { visibility: ['app'] } }
 const modelOnly = { ui: { visibility: ['model'] } }
 const sessions = new Map()
@@ -351,6 +361,7 @@ function b1Prompt({ event, fruit }, connector, citations, question, history) {
     ...(connector ? { later_connector_evidence: connector } : {}),
     citations,
     wiki: WIKI_REFS,
+    learning_focus: B1_LEARNING_FOCUS,
     teaching_principles: teachingPrinciples,
     recent_messages: history,
     question,
@@ -360,8 +371,9 @@ function b1Prompt({ event, fruit }, connector, citations, question, history) {
 1. 用大白话先直接回答实际问题，再说明证据；引用格式为方括号 ID，例如 [B1-V1]；只能用 citations 白名单。
 2. 区分 B1 当时的 verified、unverified 和留存的脚本直连 stdio 提交/同 ID 读回。${connector ? '后续连接器项目记录单独引用 [B1-CONNECTOR]；它只说明当前本机库可按该事件 ID 读到记录，原始提交回执和提交当时页面读回仍须按记录状态核对，不能仅凭记录存在说已经通过。它不改变 B1 历史，不代表云端或用户验收。' : '当前库没有可核对的后续连接器项目记录，不要断言它发生过。'}不要把 B1 的 ID 当作独立测试的回执 ID。
 3. 若问如何复验连接器，说明应由用户从真实 Qoder 会话用 learning-workspace 连接器通过 submit_project_update 发起独立本机提交，取该次回执 ID 回同一 Workspace 用 read_project_updates 按 ID 与内容核对；只讲怎么做，不替用户执行。Wiki 只说明机制，不是运行实证。
-4. 用纯文本，不输出 HTML、Markdown 链接或自报链接。应用随附的 teaching_principles，但不要声称加载了某个已安装 Skill。
-5. 回答完成后调用当前会话可用的 return_b1_turn，把正文作为 answer，并传入本轮 id 和 write_key。不要自动重发，不要把写入凭据放在答复正文。
+4. 用户问“还是没懂”时换一种更短的生活化讲法，不重复堆证据；问“那现在还会这样吗”时先回答本机修复状态，再明确真实云端仍未验、正常本机模式不受影响。不得把历史回答当作新证据。
+5. 用纯文本，不输出 HTML、Markdown 链接或自报链接。应用随附的 teaching_principles，但不要声称加载了某个已安装 Skill。
+6. 回答完成后调用当前会话可用的 return_b1_turn，把正文作为 answer，并传入本轮 id 和 write_key。不要自动重发，不要把写入凭据放在答复正文。
 资料 JSON：
 ${JSON.stringify(context)}`
 }

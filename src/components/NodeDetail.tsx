@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { Concept, MarkStatus, ProjectEvent } from '../types'
 import { isHttpUrl } from '../types'
-import { B1FruitSources, b1FruitTitle, isB1 } from './B1Evidence'
+import { B1FruitLesson, B1FruitSources, b1FruitDisplayTitle, isB1 } from './B1Evidence'
+import { findB1Application } from './b1-identity'
 import { EventChat } from './EventChat'
 
 interface NodeDetailProps {
@@ -44,8 +45,10 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
   }
 
   const b1Event = sourceEvent && isB1(sourceEvent) ? sourceEvent : undefined
-  const latest = (sourceEvent && [...concept.applications].reverse().find((app) => app.output_ref === `event:${sourceEvent.id}`)) ?? concept.applications[concept.applications.length - 1]
-  const summary = b1Event ? '先看回执是从哪条路拿到的，再看你要交付的那条路有没有自己的提交和读回证据。' : latest?.judging
+  const b1Application = b1Event ? findB1Application(concept, b1Event.project_id) : undefined
+  const b1Fruit = Boolean(b1Event && b1Application)
+  const latest = b1Application ?? (sourceEvent && [...concept.applications].reverse().find((app) => app.output_ref === `event:${sourceEvent.id}`)) ?? concept.applications[concept.applications.length - 1]
+  const summary = b1Fruit ? '' : latest?.judging
   const verifications = concept.verifications || []
   const sourceCount = latest?.sources.length ?? 0
   const validSourceCount = latest?.sources.filter((source) => isHttpUrl(source.url)).length ?? 0
@@ -88,17 +91,18 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
     >
       <motion.div variants={item} className="flex items-start justify-between">
         <div className="min-w-0">
-          <h2 className="font-display text-lg font-semibold text-ink leading-snug">{concept.title}</h2>
+          <h2 className="font-display text-lg font-semibold text-ink leading-snug">{b1Fruit ? b1FruitDisplayTitle : concept.title}</h2>
+          {b1Fruit && <p className="mt-1 text-xs leading-relaxed text-leaf-700/70">原题：{concept.title}</p>}
           <div className="flex items-center gap-2 mt-2">
             <span className={`text-xs px-2 py-0.5 rounded-full border ${kindColor[concept.kind]}`}>{kindLabel[concept.kind]}</span>
             <span className="text-xs text-leaf-700/70">{concept.branch}</span>
           </div>
         </div>
-        <button onClick={onClose} aria-label="关闭详情" className="text-leaf-700/50 hover:text-ink text-2xl leading-none ml-2 rounded-full w-8 h-8 flex items-center justify-center hover:bg-leaf-100">×</button>
+        <button autoFocus onClick={onClose} aria-label="关闭详情" className="text-leaf-700/50 hover:text-ink text-2xl leading-none ml-2 rounded-full w-8 h-8 flex items-center justify-center hover:bg-leaf-100">×</button>
       </motion.div>
 
       <motion.section variants={item} className="space-y-3 rounded-2xl border border-leaf-100 bg-white/80 p-3 sm:p-4" aria-label="果子概览">
-        <p className="text-sm leading-relaxed text-ink">{summary || '这颗果子还没有记录判断说明。'}</p>
+        {b1Event && b1Application ? <B1FruitLesson eventId={b1Event.id} /> : <p className="text-sm leading-relaxed text-ink">{summary || '这颗果子还没有记录判断说明。'}</p>}
         <p className="text-xs leading-relaxed text-leaf-700" role="status">{sourceStatus}</p>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {askBlockReason ? (
@@ -113,11 +117,11 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
         {askBlockReason && <p role="status" className="text-sm leading-relaxed text-leaf-800">{askBlockReason}</p>}
         {!askBlockReason && sourceEvent && (
           <EventChat key={`${concept.id}:${sourceEvent.id}`} eventId={sourceEvent.id} conceptId={concept.id}
-            desktopFruit={Boolean(b1Event && concept.title === b1FruitTitle)} open={askOpen} onOpenChange={setAskOpen}
+            desktopFruit={b1Fruit} open={askOpen} onOpenChange={setAskOpen}
             connectorAvailable={Boolean(connectorEvent)} />
         )}
         {sourcesOpen && hasSourceContent && (
-          b1Event ? <B1FruitSources event={b1Event} connectorEvent={connectorEvent} /> : (
+          b1Event && b1Application ? <B1FruitSources event={b1Event} connectorEvent={connectorEvent} /> : (
             <div className="text-sm text-leaf-800">
               {sourceEvent && <a href={`?event=${encodeURIComponent(sourceEvent.id)}`} className="underline underline-offset-2">{sourceEvent.task_title}</a>}
               {latest?.sources.length ? <ul className="mt-1 space-y-1">{latest.sources.map((item, i) => (

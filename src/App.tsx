@@ -85,10 +85,10 @@ export default function App() {
   }, [concepts, marks, query, branchFilter, statusFilter, sort])
 
   const stats = useMemo(() => {
-    const understood = concepts.filter((c) => marks[c.id] === 'understood').length
-    const verified = concepts.filter((c) => (c.verifications || []).length > 0).length
-    return { total: concepts.length, understood, verified }
-  }, [concepts, marks])
+    const understood = filtered.filter((c) => marks[c.id] === 'understood').length
+    const verified = filtered.filter((c) => (c.verifications || []).length > 0).length
+    return { total: filtered.length, understood, verified }
+  }, [filtered, marks])
 
   const filtersActive = query.trim() !== '' || branchFilter !== 'all' || statusFilter !== 'all'
   const clearFilters = () => { setQuery(''); setBranchFilter('all'); setStatusFilter('all') }
@@ -132,6 +132,17 @@ export default function App() {
     setSort('default')
     setView('updates')
   }, [user?.id])
+
+  useEffect(() => {
+    if (!activeId || view !== 'tree') return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setActiveId(null)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [activeId, view])
 
   const clearLinkedEvent = () => {
     const url = new URL(window.location.href)
@@ -362,13 +373,13 @@ export default function App() {
             </div>
           ) : (
             <>
-              <KnowledgeTree concepts={filtered} marks={marks} activeId={activeId} onNodeClick={setActiveId} />
+              <KnowledgeTree concepts={filtered} marks={marks} activeId={activeId} projectId={projectId} onNodeClick={setActiveId} />
               <div className="hidden md:flex absolute top-3 left-3 flex-col gap-1 text-[10px] text-leaf-800/70 bg-white/55 backdrop-blur rounded-xl px-2.5 py-2 pointer-events-none border border-leaf-100">
                 <span className="flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-full bg-blue-500" />概念</span>
                 <span className="flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-full bg-violet-500" />操作</span>
                 <span className="flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-full bg-teal-500" />事实</span>
                 <span className="flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-full bg-honey-500" />已理解</span>
-                <span className="mt-1 pt-1 border-t border-leaf-100 text-leaf-800/60">上下滚动 · 点击果实查看</span>
+                <span className="mt-1 pt-1 border-t border-leaf-100 text-leaf-800/60">上下滚动 · 点击卡片查看 · Esc 返回</span>
               </div>
             </>
           )}
@@ -383,6 +394,8 @@ export default function App() {
               animate={{ x: 0, opacity: 1 }}
               exit={{ x: 400, opacity: 0 }}
               transition={{ type: 'spring', damping: 28, stiffness: 240 }}
+              role="dialog"
+              aria-label="知识详情"
               className="w-[380px] shrink-0 border-l border-leaf-100 bg-cream shadow-pop z-10"
             >
               {detail}
@@ -401,6 +414,9 @@ export default function App() {
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
                 transition={{ type: 'spring', damping: 30, stiffness: 260 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="知识详情"
                 className="fixed inset-x-0 bottom-0 z-50 max-h-[84dvh] rounded-t-3xl bg-cream shadow-pop border-t border-leaf-100 overflow-hidden flex flex-col"
               >
                 <div className="shrink-0 pt-2 flex justify-center"><span className="w-10 h-1.5 rounded-full bg-leaf-200" /></div>

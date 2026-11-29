@@ -1,8 +1,11 @@
 import { useEffect, type ReactNode } from 'react'
 import type { ProjectEvent } from '../types'
+import { B1_EVENT_ID } from './b1-identity'
+
+export { B1_EVENT_ID, isB1Event as isB1 } from './b1-identity'
 
 export const b1FruitTitle = '一条成功回执，只证明它实际走过的那条路'
-export const B1_EVENT_ID = 'c71fc2a8-70bb-8a74-b447-7d4429121f72'
+export const b1FruitDisplayTitle = '为什么我保存成功，队友却看不到？'
 export const B1_DESKTOP_PROVIDER = 'qoder-desktop'
 export const B1_CONNECTOR_EVENT_ID = '0b598bd4-d672-89e2-b69d-766d34d78c41'
 const connectorTaskId = 'qoder-connector-acceptance'
@@ -21,14 +24,39 @@ const citationTargets = {
   'WIKI-CLOUD': 'b1-citation-wiki-cloud',
 } as const
 
-export function isB1(event: ProjectEvent) {
-  return event.project_id === 'learning-workspace' && event.task_id === 'mcp-config-guard'
-    && event.run_id === 'run-2026-11-26-1' && event.source_revision?.ref === 'ws-2026-11-26-b1fix'
-}
-
 export function isConnectorEvidence(event: ProjectEvent) {
   return event.id === B1_CONNECTOR_EVENT_ID && event.project_id === 'learning-workspace'
     && event.task_id === connectorTaskId
+}
+
+export function B1FruitLesson({ eventId }: { eventId: string }) {
+  return (
+    <section className="rounded-xl border border-leaf-200 bg-leaf-50/70 p-3" aria-label="B1 短讲解">
+      <p className="text-sm leading-relaxed text-ink"><strong>“保存成功”只说明这个入口收下了写入，不说明队友会从同一个地方读到。</strong>早先云端地址已配、却缺凭证时，程序可能把写入悄悄改成本机文件；Agent 报成功，队友仍从云端读取，自然看不到。</p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <article className="rounded-xl border border-slate-200 bg-white/85 p-3">
+          <h3 className="text-xs font-semibold text-slate-700">早先</h3>
+          <p className="mt-1 text-sm leading-relaxed text-ink">缺凭证也可能静默改写本机；回执成功，和队友从云端读到，是两件事。</p>
+        </article>
+        <article className="rounded-xl border border-leaf-300 bg-white/85 p-3">
+          <h3 className="text-xs font-semibold text-leaf-800">修复后</h3>
+          <p className="mt-1 text-sm leading-relaxed text-ink">云端地址已配但缺凭证时，三个 MCP 工具明确返回 <code>cloud_credentials_missing</code>，不自动改存本机。</p>
+        </article>
+      </div>
+      <p className="mt-3 text-sm leading-relaxed text-ink"><strong>那现在还会这样吗？</strong>本机配置守卫已通过回归；真实目标云端的提交与同 ID 读回仍未验，不能说生产云端已验证。正常本机模式仍写本机，只有“云端地址已配但缺凭证”才触发这道守卫。</p>
+      <p className="mt-3 rounded-xl bg-honey-50 px-3 py-2 text-sm font-semibold text-honey-800">带回项目：先查写到哪，再看页面从哪读。</p>
+      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-leaf-800">
+        <a href={`?event=${encodeURIComponent(eventId)}`} target="_blank" rel="noreferrer" className="underline underline-offset-2">查看真实事件记录</a>
+        <a href={`${wikiPage}#stdio-entry`} target="_blank" rel="noreferrer" className="underline underline-offset-2">Wiki：服务入口 #stdio-entry</a>
+        <a href={`${wikiPage}#cloud-contract`} target="_blank" rel="noreferrer" className="underline underline-offset-2">Wiki：云端契约 #cloud-contract</a>
+      </div>
+      <p className="mt-1 text-[11px] text-leaf-700/70">事件和 Wiki 均在新标签打开，关闭标签即回到当前果子；从事件原入口仍可用“打开果子”返回。原题保留在下方，方便按原关键词搜索。</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer text-xs font-semibold text-leaf-800">可以怎么问</summary>
+        <p className="mt-1 text-xs leading-relaxed text-leaf-800">可以继续问“还是没懂”换一种讲法，或问“那现在还会这样吗”核对当前修复与未验边界。回答不会把历史记录当成新的验证。</p>
+      </details>
+    </section>
+  )
 }
 
 export function B1CitationText({ text, fromFruit, connectorAvailable = false }: { text: string; fromFruit?: boolean; connectorAvailable?: boolean }) {
