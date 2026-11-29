@@ -23,7 +23,8 @@ const cloud = startClient('lw-chat-cloud-test')
 const transport = (file: string, base = '') => new StdioClientTransport({
   command: process.execPath,
   args: [fileURLToPath(new URL('../mcp/server.ts', import.meta.url))],
-  env: { ...process.env, LW_LOCAL_DATA_FILE: file, LW_API_BASE: base, LW_USER_TOKEN: '', LW_WRITE_KEY: '' },
+  env: { ...process.env, LW_LOCAL_DATA_FILE: file, LW_API_BASE: base,
+    LW_USER_TOKEN: base ? 'lw-chat-cloud-test-token' : '', LW_WRITE_KEY: '' },
 })
 const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
   const result = await client.callTool({ name, arguments: args })
@@ -76,6 +77,8 @@ try {
   const followup = await call(local, 'read_learning_questions', { project: 'p' })
   check(followup.questions[0].recent_messages[1].text === args.answer, '追问附同一事件的前文')
   await cloud.connect(transport(cloudFile, 'https://example.invalid'))
+  const cloudRoute = await call(cloud, 'get_local_runtime')
+  check(cloudRoute.mode === 'cloud' && cloudRoute.api_base === 'https://example.invalid', '测试云配置包含地址和测试令牌且不联网')
   check((await call(cloud, 'read_learning_questions')).error === 'chat_bridge_local_only', '云配置不读取本地问题')
   check((await call(cloud, 'answer_learning_question', args)).error === 'chat_bridge_local_only' && !existsSync(cloudFile), '云配置不写本地回答或创建本地文件')
   const calls: {

@@ -361,9 +361,11 @@ export function validateProjectUpdate(args: ProjectUpdateInput): string[] {
     args.verifications.forEach((v, i) => {
       if (!v || !nonEmpty(v.item) || (v.status !== 'verified' && v.status !== 'unverified')) {
         missing.push(`verifications[${i}]`)
-      } else if (v.status === 'verified' && !nonEmpty(v.evidence)) {
-        // 没有实际证据不得标 verified：Agent 声明不能伪装成测试通过
-        missing.push(`verifications[${i}].evidence`)
+      } else if (v.status === 'verified') {
+        // 新提交的通过声明必须能定位到证据、环境、范围和版本；历史已存记录不迁移、不改写。
+        for (const field of ['evidence', 'environment', 'scope', 'revision'] as const) {
+          if (!nonEmpty(v[field])) missing.push(`verifications[${i}].${field}`)
+        }
       }
     })
   }
@@ -438,7 +440,7 @@ export function applyProjectUpdate(
   const missing = validateProjectUpdate(args)
   if (missing.length > 0) {
     return {
-      result: { status: 'invalid', missing, hints: ['补齐必填字段；verified 必须附实际证据。修正后再提交，不要换身份绕过。'] },
+      result: { status: 'invalid', missing, hints: ['补齐必填字段；verified 必须同时附实际证据、环境、范围和版本。修正后再提交，不要换身份绕过。'] },
       event: null,
     }
   }
@@ -474,4 +476,20 @@ export function verificationFreshness(v: VerificationItem, event: ProjectEvent):
   if (v.status !== 'verified') return 'unverified'
   if (!nonEmpty(v.revision)) return 'unversioned'
   return v.revision === event.source_revision.ref ? 'current' : 'stale'
+}
+
+// UI 文案与完整性判断保持单一来源，避免把 Agent 自报显示成用户实测或验收。
+export function verificationBadgeLabel(
+  v: VerificationItem,
+  event: ProjectEvent,
+): '未验证' | 'Agent 记录通过 · 范围/版本待补' | '实测通过 · 本版本' | '旧版本证据 · 待复验' | '通过 · 未注明版本' {
+  if (v.status !== 'verified') return '未验证'
+  // 历史记录可能只有声明；证据、环境或范围缺失时不能显示为实测。
+  if (!nonEmpty(v.evidence) || !nonEmpty(v.environment) || !nonEmpty(v.scope)) {
+    return 'Agent 记录通过 · 范围/版本待补'
+  }
+  const freshness = verificationFreshness(v, event)
+  if (freshness === 'current') return '实测通过 · 本版本'
+  if (freshness === 'stale') return '旧版本证据 · 待复验'
+  return '通过 · 未注明版本'
 }

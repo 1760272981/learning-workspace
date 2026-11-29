@@ -190,7 +190,7 @@ function connectWorkspace() {
     const { port1, port2 } = channel
     framePort = port1
     port1.onmessage = ({ data }) => {
-      if (!closed && port1 === framePort) receiveWorkspace(port1, data)
+      if (!closed && port1 === framePort) void receiveWorkspace(port1, data)
     }
     // The parent may have an opaque origin. Only the pinned child can receive this port.
     child.postMessage({ type: 'lw.desktop.connect', nonce: workspaceNonce }, workspaceOrigin, [port2])
@@ -204,7 +204,7 @@ function connectWorkspace() {
 function postToWorkspace(port, data) {
   if (!closed && port === framePort) port.postMessage(data)
 }
-function receiveWorkspace(port, data) {
+async function receiveWorkspace(port, data) {
   if (data?.type === 'lw.desktop.hello') {
     clearTimeout(frameTimer)
     childReady = ready && workspaceCanAsk
@@ -212,17 +212,101 @@ function receiveWorkspace(port, data) {
     postToWorkspace(port, childReady ? { type: 'lw.desktop.ready' } : {
       type: 'lw.desktop.unavailable', message: workspaceReadOnlyReason || '此视图未声明宿主投递能力，不能发送桌面问答。',
     })
-    if (childReady && (workspaceDesktopState === 'awaiting_model' || workspaceDesktopState === 'ready_to_send')
+    if (childReady && ['awaiting_model', 'ready_to_send', 'unbound'].includes(workspaceDesktopState)
       && workspacePendingRequestId && workspacePendingQuestion) {
       postToWorkspace(port, {
         type: 'lw.desktop.state', state: workspaceDesktopState, requestId: workspacePendingRequestId,
         question: workspacePendingQuestion,
         message: workspaceDesktopState === 'awaiting_model'
           ? '专用会话已创建。请先在 Qoder 原生选择 Hunger G，再回来投递这一条首问。'
-          : '原生模型已由你确认；现在只投递这一条待发首问。',
+          : workspaceDesktopState === 'unbound'
+            ? '已确认宿主未创建。请再次点击发送，按原意图重新创建；不会自动重发。'
+            : '原生模型已由你确认；现在只投递这一条待发首问。',
       })
     }
-  } else if (data?.type === 'lw.desktop.ask') void askWorkspace(port, data)
+  } else if (data?.type === 'lw.desktop.inspect') {
+    void inspectDesktop(port)
+  } else if (data?.type === 'lw.desktop.recover') {
+    await recoverDesktop(port, data)
+  } else if (data?.type === 'lw.desktop.recovery') renderDesktopRecovery(data)
+  else if (data?.type === 'lw.desktop.unavailable' && ['creating', 'creating_unknown', 'save_unknown', 'delivery_unknown'].includes(workspaceDesktopState)) {
+    renderDesktopRecovery({ inspection: { state: workspaceDesktopState, suggested_actions: [] } })
+  }
+  else if (data?.type === 'lw.desktop.ask') void askWorkspace(port, data)
+}
+async function inspectDesktop(port) {
+  if (!workspaceConversation) return
+  try {
+    const result = await tool('inspect_b1_desktop_state', { conversation: workspaceConversation })
+    postToWorkspace(port, { type: 'lw.desktop.recovery', inspection: result })
+  } catch (error) {
+    postToWorkspace(port, { type: 'lw.desktop.recovery', error: error instanceof Error ? error.message : '状态核对失败。' })
+  }
+}
+async function recoverDesktop(port, data) {
+  const action = ['mark_creation_unknown', 'bind_found_session', 'confirm_not_created', 'abandon_saved_question', 'abandon_wait'].includes(data?.action) ? data.action : null
+  if (!action || !workspaceConversation || data?.confirmUserCheckedHost !== true) return
+  if (action === 'bind_found_session' && !sessionPattern.test(data?.sessionId ?? '')) {
+    postToWorkspace(port, { type: 'lw.desktop.recovery', error: '请填写已在宿主找到的有效新会话 ID。' })
+    return
+  }
+  try {
+    const result = await tool('recover_b1_desktop_state', {
+      conversation: workspaceConversation, action, confirmUserCheckedHost: true,
+      ...(action === 'bind_found_session' ? { sessionId: data.sessionId } : {}),
+    })
+    postToWorkspace(port, { type: 'lw.desktop.recovery', recovered: result, inspection: result })
+  } catch (error) {
+    postToWorkspace(port, { type: 'lw.desktop.recovery', error: error instanceof Error ? error.message : '恢复未确认，请重新核对。' })
+  }
+}
+function renderDesktopRecovery(data) {
+  const group = document.createElement('div')
+  const message = document.createElement('p')
+  message.textContent = data.error || (data.recovered ? '恢复已记录。请重新打开入口核对；本页不会自动重发。'
+    : '请先在 Qoder 宿主核对创建、保存和投递，再选择操作。')
+  const inspect = document.createElement('button')
+  inspect.type = 'button'
+  inspect.textContent = '核对桌面状态'
+  inspect.addEventListener('click', () => postToWorkspace(framePort, { type: 'lw.desktop.inspect' }))
+  group.append(message, inspect)
+  if (data.inspection?.suggested_actions?.includes('mark_creation_unknown')) {
+    const markUnknown = document.createElement('button')
+    markUnknown.type = 'button'
+    markUnknown.textContent = '我已核对：标记创建结果未知'
+    markUnknown.addEventListener('click', () => postToWorkspace(framePort, {
+      type: 'lw.desktop.recover', action: 'mark_creation_unknown', confirmUserCheckedHost: true,
+    }))
+    group.append(markUnknown)
+  }
+  if (data.inspection?.suggested_actions?.includes('bind_found_session')) {
+    const input = document.createElement('input')
+    input.placeholder = '已找到的新会话 ID'
+    const bind = document.createElement('button')
+    bind.type = 'button'
+    bind.textContent = '我已核对：绑定新会话'
+    bind.addEventListener('click', () => postToWorkspace(framePort, {
+      type: 'lw.desktop.recover', action: 'bind_found_session', sessionId: input.value.trim(), confirmUserCheckedHost: true,
+    }))
+    const absent = document.createElement('button')
+    absent.type = 'button'
+    absent.textContent = '我已核对：宿主确认未创建'
+    absent.addEventListener('click', () => postToWorkspace(framePort, {
+      type: 'lw.desktop.recover', action: 'confirm_not_created', confirmUserCheckedHost: true,
+    }))
+    group.append(input, bind, absent)
+  }
+  for (const [action, label] of [['abandon_saved_question', '我已核对：废弃未投递旧问题'], ['abandon_wait', '我已核对：放弃等待旧回答']]) {
+    if (!data.inspection?.suggested_actions?.includes(action)) continue
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.addEventListener('click', () => postToWorkspace(framePort, { type: 'lw.desktop.recover', action, confirmUserCheckedHost: true }))
+    group.append(button)
+  }
+  group.id = 'desktop-recovery'
+  document.querySelector('#desktop-recovery')?.remove?.()
+  document.querySelector('#workspace')?.append?.(group)
 }
 async function askWorkspace(port, { requestId, eventId, conceptId, question, confirmNativeModel }) {
   if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 || seenRequestIds.has(requestId)) return

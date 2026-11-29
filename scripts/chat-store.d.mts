@@ -18,6 +18,8 @@ export interface ChatRow {
   text: string
   created_at: string
   provider?: string
+  request_id?: string
+  delivery_state?: string
 }
 
 export interface ChatMessage {
@@ -32,6 +34,7 @@ export interface ChatMessage {
   model?: string
   requested_model?: string
   request_id?: string
+  delivery_state?: 'abandoned'
 }
 
 export interface PendingQuestion {
@@ -44,7 +47,8 @@ export interface PendingQuestion {
 
 export type AnswerResult = { status: 'accepted' | 'duplicate', answer_id: string, question_id: string }
 
-export function insertQuestion(db: DatabaseClient, args: { ownerId: string, projectId: string, eventId: string, text: string, provider?: string, conceptId?: string }): Promise<ChatRow>
+export function insertQuestion(db: DatabaseClient, args: { ownerId: string, projectId: string, eventId: string, text: string, provider?: string, conceptId?: string, requestId?: string }): Promise<ChatRow>
+export function abandonChatQuestion(db: DatabaseClient, args: { ownerId: string, eventId: string, questionId: string, requestId: string }): Promise<{ status: 'accepted' | 'duplicate', question_id: string }>
 export function insertAnswer(db: DatabaseClient, args: { ownerId: string, questionId: string, text: string, source?: string, runtime?: { provider: string, model: string, requested_model?: string, request_id?: string } }): Promise<AnswerResult>
 export function findChatQuestion(db: DatabaseClient, args: { ownerId: string, eventId: string, questionId: string }): Promise<(ChatRow & { answered: boolean }) | null>
 export function listChat(db: DatabaseClient, args: { ownerId: string, eventId: string, conceptId?: string }): Promise<ChatMessage[]>

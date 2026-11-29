@@ -14,6 +14,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { insertEvent } from '../../functions/database.ts'
 import { createFileDb, LOCAL_OWNER } from '../../scripts/file-db.mjs'
 import { insertAnswer, insertQuestion, listChat } from '../../scripts/chat-store.mjs'
+import { createLocalServer } from '../../scripts/local-server.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const serverPath = fileURLToPath(new URL('./server.mjs', import.meta.url))
@@ -51,7 +52,7 @@ let bridgeResponse = { path: framePath }
 const bridgeRequests = []
 const processes = []
 
-async function startProbe(file, sessionId = '', clockFile = '', readGate = null) {
+async function startProbe(file, sessionId = '', clockFile = '', readGate = null, webOrigin = workspaceOrigin) {
   let output = ''
   const clockBootstrap = `import fs from 'node:fs'; const realNow = Date.now.bind(Date); Date.now = () => realNow() + Number(fs.readFileSync(process.env.LW_TEST_CLOCK_FILE, 'utf8') || 0);`
   const gateBootstrap = `import fs from 'node:fs'; const realRead = fs.readFileSync; const realRmdir = fs.rmdirSync; let dbReads = 0; let armed = false; fs.readFileSync = function(file, ...args) { if (String(file) === process.env.LW_LOCAL_DATA_FILE && ++dbReads === Number(process.env.LW_B1_TEST_GATE_READ)) armed = true; return realRead.call(this, file, ...args); }; fs.rmdirSync = function(file, ...args) { const result = realRmdir.call(this, file, ...args); if (armed && String(file) === process.env.LW_LOCAL_DATA_FILE + '.lock') { armed = false; fs.writeFileSync(process.env.LW_B1_TEST_GATE_READY, 'ready'); const wait = new Int32Array(new SharedArrayBuffer(4)); while (!fs.existsSync(process.env.LW_B1_TEST_GATE_RELEASE)) Atomics.wait(wait, 0, 0, 10); } return result; };`
@@ -60,7 +61,8 @@ async function startProbe(file, sessionId = '', clockFile = '', readGate = null)
   const child = spawn(process.execPath, args, {
     cwd: root,
     env: { ...process.env, WORKSPACE_PROBE_PORT: '0', LW_LOCAL_DATA_FILE: file,
-      LW_B1_TEACHING_SESSION_ID: sessionId, LW_WORKSPACE_WEB_ORIGIN: workspaceOrigin,
+      LW_B1_TEACHING_SESSION_ID: sessionId,
+      ...(webOrigin === null ? {} : { LW_WORKSPACE_WEB_ORIGIN: webOrigin }),
       ...(clockFile ? { LW_TEST_CLOCK_FILE: clockFile } : {}),
       ...(readGate ? {
         LW_B1_TEST_GATE_READ: String(readGate.read), LW_B1_TEST_GATE_READY: readGate.ready,
@@ -264,6 +266,9 @@ test('actual fruit questions bind to the first valid runtime session and follow-
   assert.equal(context.record.task_id, 'mcp-config-guard')
   assert.equal(context.record.run_id, 'run-2026-11-26-1')
   assert.equal(context.record.source_revision.ref, 'ws-2026-11-26-b1fix')
+  assert.equal(context.record.retained_submission.source,
+    'docs/handover.md#7-比赛硬信息（2026-11-26 B1 提交与读回段落）；evidence/project-update-b1-fix.json')
+  assert.doesNotMatch(context.record.retained_submission.source, /handover\.md:\d+/)
   assert.deepEqual(context.record.verifications.map(({ status }) => status), ['verified', 'verified', 'unverified', 'unverified'])
   assert.deepEqual(context.fruit, { id: fruitId, title, application: { output_ref: `event:${b1}`, judging: 'APP-JUDGING',
     evidence: 'APP-EVIDENCE', consequence: 'APP-CONSEQUENCE', verify_action: 'APP-VERIFY' } })
@@ -586,6 +591,54 @@ test('missing creation receipt remains locked across restart without rebuilding 
   }
 })
 
+test('crashed creating state requires host check before unknown recovery, then supports bind or confirm', async () => {
+  for (const resolution of ['bind', 'confirm']) {
+    const { file, fixtureDb } = await recoveryFixture(`crashed-creation-${resolution}`)
+    const source = `crashed-source-${resolution}`, requestId = crypto.randomUUID(), question = `崩溃创建 ${resolution}`
+    let instance = await startProbe(file)
+    const began = await instance.call('begin_b1_desktop_creation', { requestId, ...scoped, question }, source)
+    await stopProbe(instance)
+    instance = await startProbe(file)
+    const creating = await instance.call('inspect_b1_desktop_state', {}, source)
+    assert.equal(creating.state, 'creating')
+    assert.deepEqual(creating.suggested_actions, ['mark_creation_unknown'])
+    await instance.reject('recover_b1_desktop_state', { conversation: began.conversation,
+      action: 'mark_creation_unknown' }, source)
+    await instance.reject('recover_b1_desktop_state', { conversation: began.conversation,
+      action: 'mark_creation_unknown', confirmUserCheckedHost: true }, 'foreign-session')
+    const unknown = await instance.call('recover_b1_desktop_state', { conversation: began.conversation,
+      action: 'mark_creation_unknown', confirmUserCheckedHost: true }, source)
+    assert.equal(unknown.state, 'creating_unknown')
+    assert.deepEqual(unknown.suggested_actions, ['bind_found_session', 'confirm_not_created'])
+    await instance.reject('update_b1_desktop_creation', { requestId, outcome: 'receipt', sessionId: 'late-receipt' }, source)
+    await instance.reject('recover_b1_desktop_state', { conversation: began.conversation,
+      action: 'mark_creation_unknown', confirmUserCheckedHost: true }, source)
+    let boundSession
+    if (resolution === 'bind') {
+      const bound = await instance.call('recover_b1_desktop_state', { conversation: began.conversation,
+        action: 'bind_found_session', sessionId: 'found-after-crash', confirmUserCheckedHost: true }, source)
+      assert.equal(bound.state, 'awaiting_model')
+      boundSession = 'found-after-crash'
+    } else {
+      const reset = await instance.call('recover_b1_desktop_state', { conversation: began.conversation,
+        action: 'confirm_not_created', confirmUserCheckedHost: true }, source)
+      assert.equal(reset.state, 'creating')
+      const grant = await instance.call('begin_b1_desktop_creation', { requestId, ...scoped, question }, source)
+      assert.equal(grant.shouldCreate, true)
+      boundSession = 'confirmed-absent-new-session'
+      await instance.call('update_b1_desktop_creation', { requestId, outcome: 'receipt', sessionId: boundSession }, source)
+    }
+    const opened = await instance.call('open_b1_teaching', {}, boundSession)
+    assert.equal(opened.canAsk, true)
+    const prepared = await instance.call('prepare_b1_fruit_turn', { requestId, ...scoped, question,
+      conversation: began.conversation, confirmNativeModel: true }, boundSession)
+    assert.ok(prepared.prompt)
+    const row = (await fixtureDb.from('lw_b1_desktop_chats').select('*').eq('id', began.conversation)).data[0]
+    assert.deepEqual(row.recovery_audit.map(({ action }) => action),
+      resolution === 'bind' ? ['mark_creation_unknown', 'bind_found_session'] : ['mark_creation_unknown', 'confirm_not_created'])
+  }
+})
+
 test('delivery unknown survives restart and blocks both replay and a new question', async () => {
   const file = join(temp, 'delivery-restart.json')
   const deliveryDb = createFileDb(file)
@@ -825,6 +878,327 @@ test('delivery receipt and answer write use conditional state and cannot clear a
   assert.equal(chatRow.pending_request_id, laterRequestId)
 })
 
+async function recoveryFixture(name) {
+  const file = join(temp, `${name}.json`)
+  const fixtureDb = createFileDb(file)
+  await insertEvent(fixtureDb, b1Event)
+  await seedFruit(fixtureDb, fruitId)
+  return { file, fixtureDb }
+}
+async function createUnknown(name, action) {
+  const { file, fixtureDb } = await recoveryFixture(name)
+  const source = `${name}-source`, requestId = crypto.randomUUID(), question = `${name} 首问`
+  const instance = await startProbe(file)
+  const began = await instance.call('begin_b1_desktop_creation', { requestId, ...scoped, question }, source)
+  await instance.call('update_b1_desktop_creation', { requestId, outcome: 'unknown' }, source)
+  return { file, fixtureDb, source, requestId, question, instance, began }
+}
+
+test('probe health is loopback-only and reports normalized runtime paths and safe defaults', async () => {
+  const { file } = await recoveryFixture('probe-health')
+  const instance = await startProbe(file, '', '', null, null)
+  const origin = new URL(instance.url).origin
+  const response = await fetch(`${origin}/health`)
+  assert.equal(response.status, 200)
+  const health = await response.json()
+  assert.deepEqual(health, { ok: true, mode: 'probe', data_file: file,
+    workspace_origin: 'http://127.0.0.1:8787', mcp_url: `${origin}/mcp` })
+  assert.match(instance.output, /LW_LOCAL_DATA_FILE=.*probe-health\.json/)
+  assert.equal((await fetch(`${origin}/health`, { method: 'POST' })).status, 405)
+  const hostStatus = await new Promise((resolve) => {
+    const request = http.get(`${origin}/health`, { headers: { host: 'example.invalid' } }, (response) => { response.resume(); resolve(response.statusCode) })
+    request.on('error', () => resolve(0))
+  })
+  assert.equal(hostStatus, 403)
+  assert.equal((await fetch(`${origin}/health`, { headers: { origin: 'http://127.0.0.1' } })).status, 403)
+  assert.doesNotMatch(JSON.stringify(health), /write_key|token|secret/i)
+})
+
+test('creating_unknown inspection and bind recovery preserve the original intent and allow a new first question', async () => {
+  const { fixtureDb, source, requestId, question, instance, began } = await createUnknown('bind-creation', 'bind')
+  const inspected = await instance.call('inspect_b1_desktop_state', {}, source)
+  assert.equal(inspected.state, 'creating_unknown')
+  assert.equal(inspected.question_saved, false)
+  assert.deepEqual(inspected.suggested_actions, ['bind_found_session', 'confirm_not_created'])
+  assert.ok(!JSON.stringify(inspected).includes(question))
+  await instance.reject('recover_b1_desktop_state', { conversation: began.conversation, action: 'bind_found_session', sessionId: 'found-session' }, source)
+  await instance.reject('inspect_b1_desktop_state', {}, 'foreign-session')
+  await instance.reject('recover_b1_desktop_state', { conversation: began.conversation, action: 'bind_found_session', sessionId: 'found-session', confirmUserCheckedHost: true }, 'foreign-session')
+  const recovered = await instance.call('recover_b1_desktop_state', { conversation: began.conversation,
+    action: 'bind_found_session', sessionId: 'found-session', confirmUserCheckedHost: true }, source)
+  assert.equal(recovered.state, 'awaiting_model')
+  assert.equal(recovered.pending_request_id, requestId)
+  assert.equal((await fixtureDb.from('lw_b1_desktop_chats').select('*')).data[0].recovery_audit.length, 1)
+  const opened = await instance.call('open_b1_teaching', {}, 'found-session')
+  assert.equal(opened.conversation, began.conversation)
+  const first = await instance.call('prepare_b1_fruit_turn', { requestId, ...scoped, question,
+    conversation: began.conversation, confirmNativeModel: true }, 'found-session')
+  const turn = unpack(first)
+  await instance.call('return_b1_turn', { ...turn.args, answer: '绑定恢复后的原首问 [B1-SUBMIT]。' }, 'found-session')
+  const next = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    conversation: began.conversation, question: '恢复后的新问题' }, 'found-session')
+  assert.ok(next.prompt)
+  assert.equal((await listChat(fixtureDb, { ...chats, conceptId: fruitId })).filter((m) => m.role === 'user').length, 2)
+})
+
+test('confirm_not_created resets the same creation intent once and requires a fresh host receipt', async () => {
+  const { fixtureDb, source, requestId, question, instance, began } = await createUnknown('reset-creation', 'reset')
+  const recovered = await instance.call('recover_b1_desktop_state', { conversation: began.conversation,
+    action: 'confirm_not_created', confirmUserCheckedHost: true }, source)
+  assert.equal(recovered.state, 'creating')
+  const restartView = await instance.call('open_b1_teaching', {}, source)
+  assert.equal(restartView.canAsk, true)
+  assert.deepEqual(restartView.desktopState, { state: 'unbound', requestId, question })
+  const grants = await Promise.all([1, 2].map(() => instance.call('begin_b1_desktop_creation', { requestId, ...scoped, question: '原首问' }, source)))
+  assert.equal(grants.filter((item) => item.shouldCreate).length, 1)
+  await instance.reject('update_b1_desktop_creation', { requestId, outcome: 'receipt', sessionId: 'new-receipt' }, 'foreign-session')
+  await instance.call('update_b1_desktop_creation', { requestId, outcome: 'receipt', sessionId: 'new-receipt' }, source)
+  await instance.call('open_b1_teaching', {}, 'new-receipt')
+  const prepared = await instance.call('prepare_b1_fruit_turn', { requestId, ...scoped, question,
+    conversation: began.conversation, confirmNativeModel: true }, 'new-receipt')
+  assert.ok(prepared.prompt)
+  assert.equal((await fixtureDb.from('lw_b1_desktop_chats').select('*')).data[0].recovery_audit[0].action, 'confirm_not_created')
+})
+
+test('save_unknown recovery marks a saved old question abandoned and permits a new question without deleting history', async () => {
+  const { file, fixtureDb } = await recoveryFixture('save-recovery')
+  const requestId = crypto.randomUUID(), conversation = crypto.randomUUID(), nowIso = new Date().toISOString()
+  const saved = await insertQuestion(fixtureDb, { ...chats, projectId: fixture.project, conceptId: fruitId,
+    text: '保存结果未知的旧问题', provider, requestId })
+  await fixtureDb.from('lw_b1_desktop_chats').insertIfAbsent({
+    id: conversation, owner_id: LOCAL_OWNER, project_id: fixture.project, event_id: b1, concept_id: fruitId,
+    creation_kind: 'legacy', status: 'ready', session_id: runtimeSession, prepared_session_id: runtimeSession,
+    state_nonce: crypto.randomUUID(), pending_state: 'save_unknown', pending_request_id: requestId,
+    pending_question_hash: hash('保存结果未知的旧问题'), created_at: nowIso, updated_at: nowIso,
+  }, { onConflict: 'id' })
+  const instance = await startProbe(file, runtimeSession)
+  const inspected = await instance.call('inspect_b1_desktop_state', {}, runtimeSession)
+  assert.equal(inspected.question_saved, true)
+  assert.deepEqual(inspected.suggested_actions, ['abandon_saved_question'])
+  await instance.reject('recover_b1_desktop_state', { conversation, action: 'abandon_saved_question', confirmUserCheckedHost: true }, 'foreign-session')
+  const recovered = await instance.call('recover_b1_desktop_state', { conversation, action: 'abandon_saved_question', confirmUserCheckedHost: true }, runtimeSession)
+  assert.equal(recovered.pending_request_id, null)
+  const old = (await listChat(fixtureDb, { ...chats, conceptId: fruitId })).find((m) => m.id === saved.id)
+  assert.equal(old.request_id, requestId)
+  assert.equal(old.delivery_state, 'abandoned')
+  const next = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    conversation, question: '废弃旧问题后的新问题' }, runtimeSession)
+  assert.ok(next.prompt)
+  assert.equal((await fixtureDb.from('lw_b1_desktop_chats').select('*')).data[0].recovery_audit.length, 1)
+})
+
+test('delivery_unknown and accepted wait can be abandoned while a late in-TTL answer still reaches its original question', async () => {
+  for (const accepted of [false, true]) {
+    const { file, fixtureDb } = await recoveryFixture(`wait-recovery-${accepted}`)
+    const instance = await startProbe(file, runtimeSession)
+    const requestId = crypto.randomUUID(), question = `等待恢复 ${accepted}`
+    const prepared = await instance.call('prepare_b1_fruit_turn', { requestId, ...scoped, question }, runtimeSession)
+    const turn = unpack(prepared)
+    if (accepted) await instance.call('update_b1_delivery', { id: prepared.id }, runtimeSession)
+    const inspected = await instance.call('inspect_b1_desktop_state', {}, runtimeSession)
+    assert.equal(inspected.pending_run_id, prepared.id)
+    assert.deepEqual(inspected.suggested_actions, ['abandon_wait'])
+    await instance.reject('recover_b1_desktop_state', { conversation: prepared.conversation, action: 'abandon_saved_question', confirmUserCheckedHost: true }, runtimeSession)
+    const recovered = await instance.call('recover_b1_desktop_state', { conversation: prepared.conversation,
+      action: 'abandon_wait', confirmUserCheckedHost: true }, runtimeSession)
+    assert.equal(recovered.pending_run_id, null)
+    assert.equal(recovered.question_delivery_state, null)
+    const abandonedRun = (await fixtureDb.from('lw_b1_desktop_runs').select('*').eq('id', prepared.id)).data[0]
+    assert.equal(abandonedRun.status, 'abandoned')
+    assert.ok(abandonedRun.abandoned_at)
+    assert.equal(abandonedRun.abandoned_by, runtimeSession)
+    const abandonedQuestion = (await listChat(fixtureDb, { ...chats, conceptId: fruitId })).find((m) => m.id === prepared.questionId)
+    assert.equal(abandonedQuestion.delivery_state, 'abandoned')
+    const nextRequestId = crypto.randomUUID()
+    const next = await instance.call('prepare_b1_fruit_turn', { requestId: nextRequestId, ...scoped,
+      conversation: prepared.conversation, question: '放弃等待后的新问题' }, runtimeSession)
+    const nextTurn = unpack(next)
+    await instance.call('return_b1_turn', { ...turn.args, answer: '迟到但仍在 TTL 内的原回答 [B1-SUBMIT]。' }, runtimeSession)
+    const row = (await fixtureDb.from('lw_b1_desktop_chats').select('*').eq('id', prepared.conversation)).data[0]
+    assert.equal(row.pending_run_id, next.id)
+    assert.equal(row.pending_request_id, nextRequestId)
+    await instance.call('return_b1_turn', { ...nextTurn.args, answer: '新问题的回答 [B1-SUBMIT]。' }, runtimeSession)
+    const thread = await listChat(fixtureDb, { ...chats, conceptId: fruitId })
+    assert.equal(thread.filter((m) => m.role === 'user').length, 2)
+    assert.equal(thread.filter((m) => m.role === 'agent').length, 2)
+    assert.equal((await instance.call('inspect_b1_desktop_state', {}, runtimeSession)).state, 'ready')
+  }
+})
+
+test('partial wait recovery can be retried and a repeated recovery is audit-idempotent', async () => {
+  const { file, fixtureDb } = await recoveryFixture('wait-partial-recovery')
+  const instance = await startProbe(file, runtimeSession)
+  const prepared = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    question: '恢复中途留下的旧等待' }, runtimeSession)
+  await fixtureDb.from('lw_chat').update({ delivery_state: 'abandoned' })
+    .eq('id', prepared.questionId).isNull('delivery_state')
+  await fixtureDb.from('lw_b1_desktop_runs').update({ status: 'abandoned',
+    abandoned_at: new Date().toISOString(), abandoned_by: runtimeSession }).eq('id', prepared.id)
+  const inspected = await instance.call('inspect_b1_desktop_state', {}, runtimeSession)
+  assert.equal(inspected.pending_run_id, prepared.id)
+  assert.deepEqual(inspected.suggested_actions, ['abandon_wait'])
+  assert.equal((await instance.call('open_b1_teaching', {}, runtimeSession)).canAsk, true)
+  const recovered = await instance.call('recover_b1_desktop_state', { conversation: prepared.conversation,
+    action: 'abandon_wait', confirmUserCheckedHost: true }, runtimeSession)
+  assert.equal(recovered.pending_run_id, null)
+  const repeated = await instance.call('recover_b1_desktop_state', { conversation: prepared.conversation,
+    action: 'abandon_wait', confirmUserCheckedHost: true }, runtimeSession)
+  assert.equal(repeated.action, 'abandon_wait')
+  assert.equal(repeated.pending_run_id, null)
+  const row = (await fixtureDb.from('lw_b1_desktop_chats').select('*').eq('id', prepared.conversation)).data[0]
+  assert.equal(row.recovery_audit.length, 1)
+  assert.equal(row.recovery_audit[0].action, 'abandon_wait')
+})
+
+test('only explicitly abandoned runs unblock turns and prepare clears their stale pending with CAS', async () => {
+  const { file, fixtureDb } = await recoveryFixture('wait-explicit-abandon')
+  const instance = await startProbe(file, runtimeSession)
+  const prepared = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    question: '只有显式恢复才能放行的旧等待' }, runtimeSession)
+  await fixtureDb.from('lw_b1_desktop_runs').update({ status: 'abandoned' }).eq('id', prepared.id)
+  assert.equal((await instance.call('open_b1_teaching', {}, runtimeSession)).canAsk, false)
+  await instance.reject('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    conversation: prepared.conversation, question: '裸 abandoned 不能放行' }, runtimeSession)
+  await instance.reject('recover_b1_desktop_state', { conversation: prepared.conversation,
+    action: 'abandon_wait', confirmUserCheckedHost: true }, runtimeSession)
+  await fixtureDb.from('lw_b1_desktop_runs').update({ abandoned_at: new Date().toISOString(), abandoned_by: runtimeSession })
+    .eq('id', prepared.id)
+  await fixtureDb.from('lw_chat').update({ delivery_state: 'abandoned' })
+    .eq('id', prepared.questionId).isNull('delivery_state')
+  assert.equal((await instance.call('open_b1_teaching', {}, runtimeSession)).canAsk, true)
+  const nextRequestId = crypto.randomUUID()
+  const next = await instance.call('prepare_b1_fruit_turn', { requestId: nextRequestId, ...scoped,
+    conversation: prepared.conversation, question: '清理旧 pending 后的新问题' }, runtimeSession)
+  assert.ok(next.prompt)
+  assert.notEqual(next.id, prepared.id)
+  const row = (await fixtureDb.from('lw_b1_desktop_chats').select('*').eq('id', prepared.conversation)).data[0]
+  assert.equal(row.pending_run_id, next.id)
+  assert.equal(row.pending_request_id, nextRequestId)
+})
+
+test('expired runs fail closed, can be explicitly abandoned, and never accept a late answer', async () => {
+  const { file, fixtureDb } = await recoveryFixture('expired-recovery')
+  const clock = join(temp, 'expired-clock')
+  await writeFile(clock, '0')
+  const instance = await startProbe(file, runtimeSession, clock)
+  const prepared = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped, question: '过期问题' }, runtimeSession)
+  const turn = unpack(prepared)
+  await writeFile(clock, '900001')
+  await instance.reject('return_b1_turn', { ...turn.args, answer: '过期回答 [B1-SUBMIT]。' }, runtimeSession)
+  const inspected = await instance.call('inspect_b1_desktop_state', {}, runtimeSession)
+  assert.equal(inspected.expired, true)
+  await instance.call('recover_b1_desktop_state', { conversation: prepared.conversation,
+    action: 'abandon_wait', confirmUserCheckedHost: true }, runtimeSession)
+  await instance.reject('return_b1_turn', { ...turn.args, answer: '过期回答 [B1-SUBMIT]。' }, runtimeSession)
+  assert.equal((await listChat(fixtureDb, { ...chats, conceptId: fruitId })).filter((m) => m.role === 'agent').length, 0)
+  const next = await instance.call('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped,
+    conversation: prepared.conversation, question: '过期后的新问题' }, runtimeSession)
+  assert.ok(next.prompt)
+})
+
+test('shell inspection and recovery require separate explicit child requests and never resend', async () => {
+  const view = shell()
+  const conversation = crypto.randomUUID()
+  await view.mount({ canAsk: false, conversation, desktopState: { state: 'delivery_unknown' }, readOnlyReason: '请核对宿主。' })
+  view.load()
+  view.childSend({ type: 'lw.desktop.hello' })
+  assert.equal(view.tools('inspect_b1_desktop_state').length, 0)
+  view.childSend({ type: 'lw.desktop.inspect' })
+  const [inspect] = view.tools('inspect_b1_desktop_state')
+  assert.deepEqual({ ...inspect.params.arguments }, { conversation })
+  view.reply(inspect, { structuredContent: { state: 'delivery_unknown', suggested_actions: ['abandon_wait'] } })
+  await view.flush()
+  assert.equal(view.tools('recover_b1_desktop_state').length, 0)
+  assert.equal(view.sends().length, 0)
+  assert.equal(view.childMessages.at(-1).data.type, 'lw.desktop.recovery')
+  view.childSend({ type: 'lw.desktop.recover', action: 'abandon_wait', confirmUserCheckedHost: true })
+  const [recover] = view.tools('recover_b1_desktop_state')
+  assert.deepEqual({ ...recover.params.arguments }, { conversation, action: 'abandon_wait', confirmUserCheckedHost: true })
+  view.reply(recover, { structuredContent: { state: 'ready' } })
+  await view.flush()
+  assert.equal(view.sends().length, 0)
+})
+
+test('shell renders the checked creation-unknown action and sends its explicit recovery protocol', async () => {
+  const view = shell()
+  const conversation = crypto.randomUUID()
+  await view.mount({ conversation, canAsk: false, desktopState: { state: 'creating' }, readOnlyReason: '请核对宿主。' })
+  view.load()
+  view.childSend({ type: 'lw.desktop.hello' })
+  view.childSend({ type: 'lw.desktop.recovery', inspection: { state: 'creating', suggested_actions: ['mark_creation_unknown'] } })
+  const group = view.nodes['#workspace'].children.at(-1)
+  const markUnknown = group.children.find((child) => child.textContent === '我已核对：标记创建结果未知')
+  assert.ok(markUnknown)
+  markUnknown.click()
+  const posted = view.childMessages.find(({ data }) => data.type === 'lw.desktop.recover' && data.action === 'mark_creation_unknown')
+  assert.ok(posted)
+  assert.deepEqual({ ...posted.data }, { type: 'lw.desktop.recover', action: 'mark_creation_unknown', confirmUserCheckedHost: true })
+  view.childSend(posted.data)
+  await view.flush()
+  const [recover] = view.tools('recover_b1_desktop_state')
+  assert.deepEqual({ ...recover.params.arguments }, { conversation, action: 'mark_creation_unknown', confirmUserCheckedHost: true })
+  assert.equal(view.sends().length, 0)
+})
+
+test('shell passes the restart-ready original intent to the child and reuses its request id', async () => {
+  const view = shell()
+  const conversation = crypto.randomUUID(), requestId = crypto.randomUUID(), question = '确认未创建后的原首问'
+  await view.mount({ conversation, canAsk: true, desktopState: { state: 'unbound', requestId, question }, capabilities: {
+    openLinks: {},
+    experimental: {
+      'qoder/message': { sessionReceipt: true, background: true, permissionModes: ['acceptEdits', 'auto'] },
+      'qoder/chatOpen': { threadApp: true },
+    },
+  } })
+  view.load()
+  view.childSend({ type: 'lw.desktop.hello' })
+  const state = view.childMessages.find(({ data }) => data.type === 'lw.desktop.state')
+  assert.deepEqual({ ...state.data }, { type: 'lw.desktop.state', state: 'unbound', requestId, question,
+    message: '已确认宿主未创建。请再次点击发送，按原意图重新创建；不会自动重发。' })
+  view.childSend({ type: 'lw.desktop.ask', requestId, eventId: b1, conceptId: fruitId, question })
+  const [begin] = view.tools('begin_b1_desktop_creation')
+  assert.equal(begin.params.arguments.requestId, requestId)
+  assert.equal(begin.params.arguments.question, question)
+  assert.equal(view.sends().length, 0)
+})
+
+test('web health supports injected db and check:local compares real web, probe and MCP stdio state', async () => {
+  const { file, fixtureDb } = await recoveryFixture('setup-check')
+  const instance = await startProbe(file)
+  const server = createLocalServer({ db: fixtureDb, dataFile: file, port: 0, agents: {} })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const webOrigin = `http://127.0.0.1:${server.address().port}`
+    const health = await (await fetch(`${webOrigin}/api/health`)).json()
+    assert.equal(health.mode, 'local')
+    assert.equal(health.data_file, file)
+    assert.equal(health.data_id, hash(file).slice(0, 12))
+    const env = { ...process.env, LW_WORKSPACE_WEB_ORIGIN: webOrigin, WORKSPACE_PROBE_PORT: new URL(instance.url).port,
+      LW_LOCAL_DATA_FILE: file, LW_API_BASE: '', LW_USER_TOKEN: '', LW_WRITE_KEY: '' }
+    const runCheck = async (checkEnv) => {
+      const child = spawn(process.execPath, [join(root, 'scripts/check-local-setup.mjs')], { cwd: root, env: checkEnv })
+      let output = ''
+      child.stdout.on('data', (chunk) => { output += chunk })
+      child.stderr.on('data', (chunk) => { output += chunk })
+      const [code] = await once(child, 'exit')
+      return { code, output }
+    }
+    const pass = await runCheck(env)
+    assert.equal(pass.code, 0, pass.output)
+    assert.match(pass.output, /三者 data_file 完全一致/)
+    assert.match(pass.output, /LOCAL SETUP CHECK PASS/)
+    const other = await startProbe(join(temp, 'setup-other.json'))
+    const mismatch = await runCheck({ ...env, WORKSPACE_PROBE_PORT: new URL(other.url).port })
+    assert.notEqual(mismatch.code, 0, mismatch.output)
+    assert.match(mismatch.output, /FAIL 三者 data_file 完全一致/)
+    assert.match(mismatch.output, /LOCAL SETUP CHECK FAIL/)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('synthetic MCP probe still supports a first question and same-session follow-up', async () => {
   const globalEntry = await probe.call('open_workspace_probe')
   assert.equal(globalEntry.mode, 'workspace')
@@ -875,13 +1249,20 @@ function shell(appOrigin = 'null') {
     }
   }
   const workspaceStatus = {}
+  const element = () => ({
+    children: [], listeners: new Map(), textContent: '',
+    append(...children) { this.children.push(...children) },
+    addEventListener(type, listener) { this.listeners.set(type, listener) },
+    remove() {},
+    click() { this.listeners.get('click')?.() },
+  })
   const nodes = { '#workspace-frame': iframe, '#workspace-status': workspaceStatus, '#ask': { addEventListener() {} } }
   const window = {
     parent, origin: appOrigin, addEventListener: (type, listener) => listeners.set(type, listener),
     removeEventListener: (type) => listeners.delete(type),
   }
   runInNewContext(appScript, {
-    window, MessageChannel, document: { querySelector: (selector) => nodes[selector] ??= {} },
+    window, MessageChannel, document: { createElement: element, querySelector: (selector) => nodes[selector] ??= element() },
     setTimeout(fn, delay) { const id = Symbol(); timers.set(id, { fn, delay }); return id },
     clearTimeout(id) { timers.delete(id) },
   })
@@ -914,7 +1295,7 @@ function shell(appOrigin = 'null') {
   }
   const ask = (requestId, overrides = {}) => ({ type: 'lw.desktop.ask', requestId, ...scoped, question: '  我该怎么核对？  ', ...overrides })
   return { mount, ask, iframe, load, childMessages, childSend, globalChildSend, transfers, attempts, channels,
-    hostMessages, workspaceStatus, teardown: () => incoming({ method: 'ui/resource-teardown', id: 'teardown' }), tools, sends, deliveries, reply, flush, timers }
+    hostMessages, workspaceStatus, nodes, teardown: () => incoming({ method: 'ui/resource-teardown', id: 'teardown' }), tools, sends, deliveries, reply, flush, timers }
 }
 
 test('shell transfers only on iframe load and requires hello and asks over the port', async () => {

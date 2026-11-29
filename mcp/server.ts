@@ -5,33 +5,43 @@ import type { ProjectUpdateInput, SubmitInput } from "../shared/model.ts";
 import { readUpdatesFromCloud, submitToCloud, submitUpdateToCloud } from "./cloud.ts";
 import { answerLocalQuestion, readLocalQuestions, readLocalUpdates, submitToLocal, submitUpdateToLocal } from "./local.ts";
 import { ChatBusinessError } from "../scripts/chat-store.mjs";
+import path from "node:path";
+import { DEFAULT_LOCAL_DATA_FILE } from "../scripts/file-db.mjs";
 
 function reply(obj: Record<string, unknown>) {
   return { content: [{ type: "text" as const, text: JSON.stringify(obj) }] };
 }
 
-// 配置了云地址却缺凭证时明确报错，绝不静默回落本地（否则 agent 报成功、云端树上没有）。
+// 地址和凭证必须成对配置；两种半配置都明确失败，绝不静默回落本地。
 function cloudRoute():
   | { mode: "cloud"; config: { apiBase: string; userToken?: string; writeKey?: string } }
   | { mode: "local" }
-  | { mode: "misconfigured" } {
+  | { mode: "misconfigured"; error: "cloud_api_base_missing" | "cloud_credentials_missing" } {
   const userToken = process.env.LW_USER_TOKEN?.trim();
   const writeKey = process.env.LW_WRITE_KEY?.trim();
   const apiBase = process.env.LW_API_BASE?.trim();
   if (apiBase && (userToken || writeKey)) return { mode: "cloud", config: { apiBase, userToken, writeKey } };
-  if (apiBase) return { mode: "misconfigured" };
+  if (apiBase) return { mode: "misconfigured", error: "cloud_credentials_missing" };
+  if (userToken || writeKey) return { mode: "misconfigured", error: "cloud_api_base_missing" };
   return { mode: "local" };
 }
 
-const MISCONFIGURED_REPLY = {
-  status: "failed",
-  error: "cloud_credentials_missing",
-  http_status: 0,
-  hints: [
-    "已配置 LW_API_BASE 但缺少 LW_USER_TOKEN 或 LW_WRITE_KEY，本次未提交任何数据。",
-    "本地模式：移除 LW_API_BASE；云端模式：补齐令牌或写密钥后重试。",
-  ],
-};
+function misconfiguredReply(route: Extract<ReturnType<typeof cloudRoute>, { mode: "misconfigured" }>) {
+  const missingAddress = route.error === "cloud_api_base_missing";
+  return {
+    status: "failed",
+    error: route.error,
+    http_status: 0,
+    hints: [
+      missingAddress
+        ? "已配置 LW_USER_TOKEN 或 LW_WRITE_KEY，但缺少 LW_API_BASE；本次未提交任何数据。"
+        : "已配置 LW_API_BASE，但缺少 LW_USER_TOKEN 或 LW_WRITE_KEY；本次未提交任何数据。",
+      missingAddress
+        ? "本地模式：移除凭证；云端模式：补齐 LW_API_BASE 后重试。"
+        : "本地模式：移除 LW_API_BASE 与凭证；云端模式：补齐令牌或写密钥后重试。",
+    ],
+  };
+}
 
 const CHAT_LOCAL_ONLY_REPLY = {
   status: "failed",
@@ -43,6 +53,17 @@ const CHAT_LOCAL_ONLY_REPLY = {
 };
 
 const server = new McpServer({ name: "learning-workspace", version: "0.1.0" });
+
+server.registerTool("get_local_runtime", {
+  description: "只读核对当前 MCP 路由与本地数据文件；不创建数据库、不提交数据。半配置明确返回 failed。",
+  inputSchema: {},
+  annotations: { readOnlyHint: true },
+}, async () => {
+  const route = cloudRoute();
+  if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
+  if (route.mode === "cloud") return reply({ mode: "cloud", api_base: route.config.apiBase });
+  return reply({ mode: "local", data_file: path.resolve(process.env.LW_LOCAL_DATA_FILE || DEFAULT_LOCAL_DATA_FILE) });
+});
 
 server.registerTool(
   "submit_learning_block",
@@ -91,7 +112,7 @@ server.registerTool(
   },
   async (args: SubmitInput) => {
     const route = cloudRoute();
-    if (route.mode === "misconfigured") return reply(MISCONFIGURED_REPLY);
+    if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
     if (route.mode === "cloud") {
       return reply(await submitToCloud(args, route.config) as unknown as Record<string, unknown>);
     }
@@ -142,7 +163,7 @@ server.registerTool(
   },
   async (args: ProjectUpdateInput) => {
     const route = cloudRoute();
-    if (route.mode === "misconfigured") return reply(MISCONFIGURED_REPLY);
+    if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
     if (route.mode === "cloud") {
       return reply(await submitUpdateToCloud(args, route.config) as unknown as Record<string, unknown>);
     }
@@ -165,7 +186,7 @@ server.registerTool(
   },
   async (params: { project?: string; task_id?: string; run_id?: string; event_id?: string }) => {
     const route = cloudRoute();
-    if (route.mode === "misconfigured") return reply(MISCONFIGURED_REPLY);
+    if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
     if (route.mode === "cloud") {
       return reply(await readUpdatesFromCloud(params, route.config) as unknown as Record<string, unknown>);
     }
@@ -192,7 +213,9 @@ server.registerTool(
     },
   },
   async (params: { project?: string; event_id?: string }) => {
-    if (cloudRoute().mode !== "local") return reply(CHAT_LOCAL_ONLY_REPLY);
+    const route = cloudRoute();
+    if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
+    if (route.mode !== "local") return reply(CHAT_LOCAL_ONLY_REPLY);
     try {
       return reply({ status: "ok", questions: await readLocalQuestions(params) });
     } catch {
@@ -216,7 +239,9 @@ server.registerTool(
     },
   },
   async (params: { question_id?: string; answer?: string }) => {
-    if (cloudRoute().mode !== "local") return reply(CHAT_LOCAL_ONLY_REPLY);
+    const route = cloudRoute();
+    if (route.mode === "misconfigured") return reply(misconfiguredReply(route));
+    if (route.mode !== "local") return reply(CHAT_LOCAL_ONLY_REPLY);
     try {
       const result = await answerLocalQuestion(params);
       return reply({

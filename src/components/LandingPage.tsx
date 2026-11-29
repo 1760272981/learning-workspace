@@ -54,6 +54,7 @@ export function LandingPage({ error, onClearError, onLogin, onRegister }: Props)
               用户名 <code className="font-semibold">{links.sandboxDemo.username}</code><br />
               密码 <code className="font-semibold">{links.sandboxDemo.password}</code>
             </div>
+            <p className="mt-2 text-xs leading-relaxed text-honey-700">公开 demo 账号是共享可写试用账号，不适合私人数据；需要独立数据请注册自己的账号。</p>
             <a href="#sandbox-login" className="mt-auto pt-4 text-sm font-semibold text-leaf-700 underline underline-offset-2 decoration-leaf-300">去登录 / 注册</a>
           </article>
 
@@ -97,7 +98,7 @@ export function LandingPage({ error, onClearError, onLogin, onRegister }: Props)
         <section id="sandbox-login" className="mt-8 scroll-mt-6">
           <div className="text-center mb-4">
             <h3 className="font-display text-xl font-semibold">进入你的沙箱知识树</h3>
-            <p className="text-sm text-leaf-700/60 mt-1">每个账号的数据独立；绑定 agent 时使用自己的个人令牌。</p>
+            <p className="text-sm text-leaf-700/60 mt-1">注册自己的账号后数据独立；绑定 agent 时使用自己的个人令牌。公开 demo 为共享试用账号。</p>
           </div>
           <AuthPanel error={error} onClearError={onClearError} onLogin={onLogin} onRegister={onRegister} />
         </section>

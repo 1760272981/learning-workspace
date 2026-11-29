@@ -125,8 +125,14 @@ export function B1NextChecks({ hasConnectorEvidence, onOpenFruit }: { hasConnect
         </article>
         <article className="rounded-xl border border-leaf-200 bg-white/85 p-3 text-xs leading-relaxed">
           <h5 className="text-sm font-semibold text-leaf-800">Qoder 连接器</h5>
-          <p className="mt-1">B1 当时未验证；后来在真实 Qoder 会话中已提交一条独立本机测试，并在同一个 Workspace 按新 ID 读回。</p>
-          {hasConnectorEvidence && <a href={`?event=${B1_CONNECTOR_EVENT_ID}`} className="mt-1 inline-block font-medium text-leaf-800 underline underline-offset-2">查看后来本机实测</a>}
+          {hasConnectorEvidence ? (
+            <>
+              <p className="mt-1">B1 当时未验证；后来在真实 Qoder 会话中已提交一条独立本机测试，并在同一个 Workspace 按新 ID 读回。</p>
+              <a href={`?event=${B1_CONNECTOR_EVENT_ID}`} className="mt-1 inline-block font-medium text-leaf-800 underline underline-offset-2">查看后来本机实测</a>
+            </>
+          ) : (
+            <p className="mt-1">维护者留存陈述：后来据称有过独立本机连接器提交与读回，但当前库未附对应记录，本页不能核验。</p>
+          )}
           <p className="mt-1">复验时也用连接器提交，再按回执 ID 核对，不用脚本代跑。</p>
         </article>
         <article className="rounded-xl border border-honey-300 bg-white/85 p-3 text-xs leading-relaxed">

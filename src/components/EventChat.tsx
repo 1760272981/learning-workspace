@@ -143,7 +143,8 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
 
   const busy = !desktop && (thread?.agent?.busy ?? false)
   const waitingForDesktopReply = messages.some((message) =>
-    message.role === 'user' && !message.answered && message.provider === B1_DESKTOP_PROVIDER)
+    message.role === 'user' && !message.answered && message.provider === B1_DESKTOP_PROVIDER
+    && message.state !== 'abandoned' && message.delivery_state !== 'abandoned')
   useEffect(() => {
     if (open) void refresh()
     return () => { seqRef.current += 1 }
@@ -192,7 +193,9 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     }, 140000) }
     setSending(true)
     setSendError(null)
-    setHostStatus(options.confirmNativeModel ? '已记录你的原生模型确认，正在投递这一条首问…' : '正在把当前问题交给 Qoder 桌面…')
+    setHostStatus(options.confirmNativeModel ? '已记录你的原生模型确认，正在投递这一条首问…'
+      : options.requestId && desktopFlow === 'unbound' ? '正在按原意图重新创建专用会话；不会自动重发。'
+        : '正在把当前问题交给 Qoder 桌面…')
     port.postMessage({ type: 'lw.desktop.ask', requestId: id, eventId, conceptId, question,
       ...(options.confirmNativeModel ? { confirmNativeModel: true } : {}) })
   }
@@ -201,8 +204,10 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     if (!canSend || (!questionId && !text)) return
     if (desktop) {
       if (!questionId) {
+        const restartCreation = desktopFlow === 'unbound' && Boolean(pendingRequestId)
         const resume = desktopFlow === 'awaiting_model' || desktopFlow === 'ready_to_send'
-        sendToDesktop(text, resume ? { requestId: pendingRequestId, confirmNativeModel: desktopFlow === 'awaiting_model' } : {})
+        sendToDesktop(text, restartCreation ? { requestId: pendingRequestId }
+          : resume ? { requestId: pendingRequestId, confirmNativeModel: desktopFlow === 'awaiting_model' } : {})
       }
       return
     }
@@ -291,12 +296,14 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
               )}
               {(conceptId && !showHistory ? questions.slice(-2) : questions).map((question) => {
                 const reply = answers.get(question.id)
+                const abandoned = question.state === 'abandoned' || question.delivery_state === 'abandoned'
                 return (
                   <li key={question.id} className="space-y-1.5">
                     <div className="ml-auto max-w-[92%] rounded-xl border border-leaf-100 bg-leaf-50 px-3 py-2 text-sm">
                       <span className="block text-xs font-semibold text-leaf-700">你</span>
                       <p className="mt-0.5 whitespace-pre-wrap break-words">{question.text}</p>
                     </div>
+                    {abandoned && <div className="px-1 text-xs text-leaf-700" role="status">已确认废弃，不会自动重发</div>}
                     {reply ? (
                       <div className="max-w-[96%] rounded-xl border border-leaf-100 bg-white px-3 py-2 text-sm leading-relaxed">
                         <span className="block text-xs font-semibold text-leaf-700">{reply.source || 'MCP 手动写回（来源未验证）'}{reply.model ? ` · ${reply.model}` : ''}</span>
@@ -304,7 +311,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
                         <p className="mt-0.5 whitespace-pre-wrap break-words">{eventId === B1_EVENT_ID && reply.provider === B1_DESKTOP_PROVIDER
                           ? <B1CitationText text={reply.text} fromFruit={Boolean(conceptId)} /> : reply.text}</p>
                       </div>
-                    ) : (
+                    ) : abandoned ? null : (
                       <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-leaf-700" role="status">
                         {question.state === 'running' ? '本机 Agent 正在回答…' : (
                           <>
@@ -337,7 +344,8 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
                 <button type="submit" disabled={!canSend || !draft.trim()}
                   className="rounded-full bg-leaf-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-leaf-700 disabled:opacity-40">
                   {sending ? '正在发送…' : busy ? 'Agent 回答中…' : desktopFlow === 'awaiting_model' ? '已选 Hunger G，投递首问'
-                    : desktopFlow === 'ready_to_send' ? '投递待发首问' : isFollowup ? '发送追问' : '发送提问'}
+                    : desktopFlow === 'ready_to_send' ? '投递待发首问'
+                      : desktopFlow === 'unbound' && pendingRequestId ? '重新创建专用会话' : isFollowup ? '发送追问' : '发送提问'}
                 </button>
               </div>
             </form>

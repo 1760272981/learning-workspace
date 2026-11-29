@@ -2,7 +2,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { handleLearningStore } from '../functions/handler.ts'
@@ -65,7 +65,9 @@ function openBrowser(url) {
   child.unref()
 }
 
-export function createLocalServer({ db = createFileDb(), distDir = path.join(ROOT, 'dist'), port = DEFAULT_PORT, agents = { qoder: createQoderAgent() } } = {}) {
+export function createLocalServer({ db = createFileDb(), distDir = path.join(ROOT, 'dist'), port = DEFAULT_PORT, agents = { qoder: createQoderAgent() }, dataFile = process.env.LW_LOCAL_DATA_FILE || DEFAULT_LOCAL_DATA_FILE } = {}) {
+  const localDataFile = path.resolve(dataFile)
+  const dataId = createHash('sha256').update(localDataFile).digest('hex').slice(0, 12)
   let active = null
   const failures = new Map()
   const desktopFrames = new Map()
@@ -143,7 +145,9 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
       if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET') && !trustedOrigins.has(req.headers.origin || '')) {
         return json(res, 403, { error: 'origin_forbidden' })
       }
-      if (pathname === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true, mode: 'local' })
+      if (pathname === '/api/health' && req.method === 'GET') return json(res, 200, {
+        ok: true, mode: 'local', data_file: localDataFile, data_id: dataId,
+      })
       if (pathname === '/api/me' && req.method === 'GET') return json(res, 200, { user: { id: LOCAL_OWNER, username: 'local' }, mode: 'local' })
       if (pathname === '/api/project-agent/models' && req.method === 'GET') {
         const event = await findEvent(db, LOCAL_OWNER, url.searchParams.get('event_id') || '')
@@ -205,6 +209,7 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
         if (!agent || !binding.model) return json(res, 409, { error: agent ? 'agent_model_unavailable' : 'agent_unbound' })
         if (saved) {
           if (saved.provider !== binding.provider) return json(res, 404, { error: 'question_not_found' })
+          if (saved.delivery_state === 'abandoned') return json(res, 409, { error: 'question_abandoned' })
           if (saved.answered || active?.questionId === questionId) return json(res, 200, { ok: true, question_id: questionId })
         }
         if (active) return json(res, 409, { error: 'agent_busy' })
@@ -245,7 +250,9 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
           ok: true,
           providers: Object.entries(agents).map(([id, provider]) => ({ id, name: provider.name })),
           agent: binding ? { provider: binding.provider, name: agent?.name ?? binding.provider, model: binding.model, busy: Boolean(current || active) } : null,
-          messages: messages.map((m) => m.role === 'user' && !m.answered ? {
+          messages: messages.map((m) => m.role === 'user' && m.delivery_state === 'abandoned' ? {
+            ...m, state: 'abandoned',
+          } : m.role === 'user' && !m.answered ? {
             ...m,
             ...(current?.questionId === m.id || active?.questionId === m.id ? { state: 'running' }
               : failures.has(m.id) ? { state: 'failed', error: failures.get(m.id) } : { state: 'idle' }),
@@ -287,7 +294,7 @@ export function createLocalServer({ db = createFileDb(), distDir = path.join(ROO
       trustedOrigins.add(`http://127.0.0.1:${boundPort}`)
     }
   })
-  server.localDataFile = process.env.LW_LOCAL_DATA_FILE || DEFAULT_LOCAL_DATA_FILE
+  server.localDataFile = localDataFile
   return server
 }
 

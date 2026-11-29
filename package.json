@@ -16,7 +16,14 @@
     "test:chat": "node scripts/test-learning-chat.ts",
     "test:mcp-config": "node scripts/test-mcp-config.ts",
     "test:cloud": "node scripts/test-mcp-cloud.ts",
+    "test:b1": "node --test plugins/workspace-host-probe/test-b1.mjs",
+    "test:all": "npm run test:mcp && npm run test:functions && npm run test:updates && npm run test:chat && npm run test:mcp-config && npm run test:cloud && npm run test:b1",
+    "check:local": "node scripts/check-local-setup.mjs",
+    "demo:b1": "node scripts/import-b1-demo.ts",
     "eval:12": "node scripts/eval-12cases.ts"
+  },
+  "engines": {
+    "node": ">=24"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

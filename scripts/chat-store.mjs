@@ -26,7 +26,7 @@ async function readRows(db, filters) {
   return data
 }
 
-export async function insertQuestion(db, { ownerId, projectId, eventId, text, provider, conceptId }) {
+export async function insertQuestion(db, { ownerId, projectId, eventId, text, provider, conceptId, requestId }) {
   if (!nonEmpty(ownerId) || !nonEmpty(projectId) || !nonEmpty(eventId)
     || (conceptId !== undefined && !nonEmpty(conceptId))) throw new ChatBusinessError('invalid_input')
   if (!nonEmpty(text) || text.trim().length > QUESTION_MAX_LENGTH) throw new ChatBusinessError('invalid_question')
@@ -39,6 +39,7 @@ export async function insertQuestion(db, { ownerId, projectId, eventId, text, pr
     question_id: null,
     ...(provider ? { provider } : {}),
     ...(conceptId ? { concept_id: conceptId } : {}),
+    ...(requestId ? { request_id: requestId } : {}),
     text: text.trim(),
     created_at: new Date().toISOString(),
   }
@@ -84,6 +85,22 @@ export async function findChatQuestion(db, { ownerId, eventId, questionId }) {
   return { ...question, answered: replies.length > 0 }
 }
 
+// 用户核对宿主后显式废弃旧问题；只允许从未标记状态迁移，不删除问题或回答。
+export async function abandonChatQuestion(db, { ownerId, eventId, questionId, requestId }) {
+  const question = await findChatQuestion(db, { ownerId, eventId, questionId })
+  if (!question || question.request_id !== requestId) throw new ChatBusinessError('question_not_found')
+  if (question.delivery_state === 'abandoned') return { status: 'duplicate', question_id: questionId }
+  if (question.delivery_state) throw new ChatBusinessError('question_state_conflict')
+  const { data, error } = await db.from('lw_chat').update({ delivery_state: 'abandoned' })
+    .eq('id', questionId).eq('owner_id', ownerId).eq('event_id', eventId).eq('role', 'user')
+    .isNull('delivery_state').select('id')
+  if (error || !Array.isArray(data)) throw new Error('database_request_failed')
+  if (data.length === 1) return { status: 'accepted', question_id: questionId }
+  const latest = await findChatQuestion(db, { ownerId, eventId, questionId })
+  if (latest?.delivery_state === 'abandoned') return { status: 'duplicate', question_id: questionId }
+  throw new ChatBusinessError('question_state_conflict')
+}
+
 // 无 conceptId 时只读事件主线程；回答的范围由原问题决定。
 export async function listChat(db, { ownerId, eventId, conceptId }) {
   if (!nonEmpty(ownerId) || !nonEmpty(eventId)
@@ -104,7 +121,11 @@ export async function listChat(db, { ownerId, eventId, conceptId }) {
       text: r.text,
       created_at: r.created_at,
       ...(r.provider ? { provider: r.provider } : {}),
-      ...(r.role === 'user' ? { answered: answeredIds.has(r.id) } : {
+      ...(r.role === 'user' ? {
+        answered: answeredIds.has(r.id),
+        ...(r.request_id ? { request_id: r.request_id } : {}),
+        ...(r.delivery_state ? { delivery_state: r.delivery_state } : {}),
+      } : {
         ...(r.source ? { source: r.source } : {}),
         ...(r.model ? { model: r.model, requested_model: r.requested_model, request_id: r.request_id } : {}),
       }),

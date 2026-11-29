@@ -1,31 +1,63 @@
-你是用户的学习助手。请帮用户在自己电脑上安装并验证 Learning Workspace 本地壳。只做本地操作，不购买云服务，不注册云账号，不把任何密钥、令牌或密码写进仓库或日志。
+你是用户的学习助手。请帮用户在自己电脑上安装并验证 Learning Workspace。只做本地操作，不购买云服务，不自动注册云账号，不访问或改写线上数据，不把任何密钥、令牌或密码写进仓库或日志。除非用户另外明确要求，不 commit、不 push、不部署。
 
-代码仓库地址：https://github.com/1760272981/learning-workspace（公开）。若克隆失败或用户指定别的仓库，先问用户确认，不要猜链接。不要修改任何 .qoder.site 部署描述文件，不要 commit 或 push，除非用户另外明确要求。
+一、先选对版本与入口
 
-安装步骤：
-1. 把仓库克隆到一个没有空格干扰的本地目录，进入项目根目录。
-2. 确认本机有 Node.js 24 或更高版本。运行 npm install。
-3. 运行 npm run local。它会先构建网页，再在 http://localhost:8787 启动本地服务。保持这个进程运行，用浏览器打开上面的地址。
-4. 确认页面显示“本地模式 · 无需登录”，没有登录、退出或“我的令牌”按钮。空树是正常起点，不要预置假数据。
+公开仓库：https://github.com/1760272981/learning-workspace 。GitHub 默认分支 main 与审查分支 review/qoder-workspace 不同；main 是基础学习树/沙箱链路，新版项目更新、B1 项目回顾和桌面探针在 review/qoder-workspace@73e5e3b 及之后。要复现新版必须检出审查分支，不要把 main 或公开站说成已经具备新版能力。
 
-配置 MCP（由你——读这段提示词的 agent——自己完成，不要让用户手改配置）：
-1. 找到你自己的 MCP 配置文件或配置入口，新增 learning-workspace 条目：command 填 node，args 填本项目根目录下 mcp/server.ts 的绝对路径。
-2. 默认本地模式：不要设置 LW_API_BASE、LW_USER_TOKEN、LW_WRITE_KEY。网页和 MCP 默认共用 local-data/lw-local-db.json；若用户自定义路径，必须让本地网页进程和 MCP 设置完全相同的 LW_LOCAL_DATA_FILE 绝对路径，只改一个不会同步。
-3. 仅当用户主动要绑定云端（评委沙箱）时：先让用户在沙箱网页 https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone 注册/登录，在「我的令牌」创建个人令牌（只显示一次）；然后请用户自己把令牌粘贴进你配置里的 LW_USER_TOKEN 字段，并设 LW_API_BASE=https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone/functions/v1/app。不要在聊天里接收令牌明文，不要把它写进仓库或日志。
-4. 按你自己的机制重启或刷新 MCP 连接使配置生效；加载本项目 skills/learning-capture/SKILL.md，先完整阅读，严格按其中的三问、来源、上限和主动触发规则执行；不要平时自动提交。
-5. 用下面“验证闭环”确认接通；接不通就检查路径与数据文件是否一致，不要伪造成功。
+- 公开多用户沙箱：https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone 。2026-11-25 真实验收过学习点提交/标记/验收/删除、账号隔离和个人令牌。项目更新、B1 项目回顾、桌面问答是否已部署到该公网站点=待确认；网页 200 或旧版 25 项验收都不能替新版背书。
+- 演示账号 demo / demo-2026 是共享可写账号，不是按访客隔离。不要替用户删除或覆盖共享内容；私人数据请用户注册自己的账号。
+- 旧站：https://learning-workspace-v5d3qx7uw3a.qoder.zone 。这是历史真实积累展示窗，legacy 匿名策略有残余风险、当前配置未复验；不要绝对宣称公开只读或安全隔离。只有用户主动要求时才讨论绑定旧站。
+
+二、普通本地安装（默认路径）
+
+1. 克隆审查分支到本地无空格目录，进入项目根目录：
+   git clone --branch review/qoder-workspace https://github.com/1760272981/learning-workspace.git
+   cd learning-workspace
+   若用户已有克隆，先 git fetch，再 git switch review/qoder-workspace；不要覆盖用户未提交改动。
+2. 确认 Node.js 24 或更高版本（node --version），运行 npm ci，不要用 npm install 代替锁文件安装。
+3. 运行 npm run local，保持进程运行。默认网页地址 http://127.0.0.1:8787 ，用浏览器打开。
+4. 确认页面显示“本地模式 · 无需登录”。默认 local-data/lw-local-db.json 是空库，不自动灌数据；空树是正常起点，不要预置假数据。
+5. 端口由 LOCAL_PORT 控制，默认 8787；LW_NO_OPEN=1 可禁止自动弹浏览器。MCP 是 stdio，没有端口。网页和 MCP 通过相同的 LW_LOCAL_DATA_FILE 绝对路径共用同一份 JSON 数据，不是共用端口。
+
+三、配置普通本地 MCP（由你完成，不要让用户手改配置）
+
+1. 找到你自己的 MCP 配置入口，新增 learning-workspace：command 为 node，args 为本项目根目录下 mcp/server.ts 的绝对路径。
+2. 默认本地模式不要设置 LW_API_BASE、LW_USER_TOKEN、LW_WRITE_KEY。网页与 MCP 默认共用 local-data/lw-local-db.json；若自定义路径，两个进程必须设置完全相同的 LW_LOCAL_DATA_FILE 绝对路径。Node 不自动读取 .env，确保启动器真的把变量传入进程。
+3. 按你自己的机制重启或刷新 MCP 连接；完整阅读本项目 skills/learning-capture/SKILL.md，遵守三问、真实来源、上限与主动触发规则。只有用户明确说“整理学习点”才提交，不要自动整理。
+4. 用下面的验证闭环确认接通；接不通先检查分支、绝对路径和数据文件，不要伪造成功。
 
 验证闭环：
-1. 先让用户亲自在网页“记录第一条知识”里添加一条真实学习点，刷新页面确认仍在。测试后可以删除。
-2. 让用户明确说“整理这次学习点”。先真实搜索来源，禁止编造 URL；把准备提交的三问和来源摘录给用户看，再调用 submit_learning_block 提交一条必要且真实的学习点。
-3. 刷新本地网页，确认这条 agent 提交出现在树里。看不到就检查 MCP 是否使用同一项目目录和同一数据文件，不要伪造成功。
+1. 让用户亲自在网页添加一条真实学习点，刷新确认仍在；测试后可以删除。
+2. 用户明确说“整理这次学习点”后，真实检索来源，禁止编造 URL；把三问和来源摘录给用户看，再调用 submit_learning_block 提交一条必要且真实的学习点。
+3. 刷新网页，确认 agent 提交出现在同一棵树；看不到就检查两个进程是否使用同一数据文件。
 4. 在网页标记理解、保存一条真实验收、删除测试知识，确认操作生效。
-5. 停止并重新运行 npm run local，刷新网页，确认未删除的数据仍在。检查项目目录里没有遗留临时写入文件。
+5. 停止并重新运行 npm run local，刷新确认未删除的数据仍在。
+
+四、可选：审查分支 B1 独立演示库（绝不碰默认真实库）
+
+仅当用户主动要求复现 B1 时执行。先检查 package.json 是否包含 demo:b1 和 check:local；公开 73e5e3b 不含这两个脚本，若当前克隆中不存在，就停止并告知用户需先检出包含这些脚本的后续提交，不要用旧命令冒充成功。必须使用独立演示库，例如 local-data/lw-b1-demo.json；不要把 LW_LOCAL_DATA_FILE 指向默认 lw-local-db.json，脚本会拒绝默认真实库。Windows PowerShell：
+  $env:LW_LOCAL_DATA_FILE = Join-Path (Get-Location) 'local-data\lw-b1-demo.json'
+  npm run local
+另开终端进入同一仓库根目录，设置同一绝对路径后运行：
+  $env:LW_LOCAL_DATA_FILE = Join-Path (Get-Location) 'local-data\lw-b1-demo.json'
+  npm run demo:b1 -- "$env:LW_LOCAL_DATA_FILE"
+第三个终端用同一路径运行 node plugins/workspace-host-probe/server.mjs，再回第二个终端运行 npm run check:local。macOS/Linux 用 export LW_LOCAL_DATA_FILE="$PWD/local-data/lw-b1-demo.json"，其余命令相同。保持网页运行时，进入“项目更新”，按事件 ID c71fc2a8-70bb-8a74-b447-7d4429121f72 找到果子，核对标题“一条成功回执，只证明它实际走过的那条路”。这只能证明本地演示数据与页面读回，不能证明公网部署或桌面通过。不要自行删除或覆盖默认真实库。
+
+五、可选：桌面联调的端口与证据边界
+
+1. 桌面探针命令为 node plugins/workspace-host-probe/server.mjs，其 MCP 默认地址 http://127.0.0.1:8791/mcp ，由 WORKSPACE_PROBE_PORT 控制；这是 HTTP MCP，不是普通本地 stdio MCP。
+2. 普通网页、探针、MCP 必须设置相同的 LW_LOCAL_DATA_FILE。自定义端口时同步修改 LOCAL_PORT（网页）、WORKSPACE_PROBE_PORT（探针）和插件 MCP 配置 url；使用独立静态预览时还要同步 LW_WORKSPACE_WEB_ORIGIN。不要把它们误当成同一个端口。
+3. 73e5e3b 已有真实 B1 果子 iframe 问答路线；历史六问六答/超时续聊是已有专用会话证据，不代表新版首次自动创建已通过。首次自动创建、实际模型、授权次数、B1 真机问答和公网部署均待真机/部署证据；没有运行证据时实际模型写“未知”。
+4. 合成两轮探针不等于 B1 真机通过。失败后先“核对桌面状态”，区分未确认创建、已保存未确认投递、等待写回；只能按页面明确确认恢复，绝不自动重发。
+
+六、仅用户主动绑定公开沙箱时
+
+让用户在 https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone 注册/登录，在“我的令牌”创建个人令牌（只显示一次）；请用户本人粘贴进你配置的 LW_USER_TOKEN 字段，并设 LW_API_BASE=https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone/functions/v1/app 。不要在聊天里接收令牌明文，不要写进仓库或日志。此配置只用于已验收的学习点链路；项目更新/B1/桌面云端能力待确认，未确认前不得宣称可用。旧站 LW_WRITE_KEY 是队内 legacy 共享密钥，不主动向评委提供。
 
 失败处理：
 - accepted/linked 表示已接收；missing_evidence 先补齐证据；over_limit 本轮停止，不换候选凑数。
-- 请求超时、断网、5xx 或响应无法确认时结果是 pending：不要自动重发。先读取本地或云端数据，按原 project + output_ref + 规范标题对账，必要时使用原幂等键。
+- 超时、断网、5xx 或响应无法确认时结果是 pending：不要自动重发。先读取并按原 project + output_ref + 规范标题对账，必要时使用原幂等键。
 - 明确 4xx 是 failed：先修正配置或内容，再决定是否提交。
 - 每个产出版本最多 2 条，每个项目每天最多 3 条新推荐；重复键对账和服务器 received_at 盖章由程序负责，不要绕过。
 
-边界：这是单用户纯本地壳，没有云同步、邮箱验证、找回密码、OAuth 或多本地账号。数据在一个 JSON 文件里，请让用户自行备份；不要假装提供这些未实现的能力。
+边界：普通本地壳是单用户纯本地，没有云同步、多本地账号、邮箱验证、找回密码或 OAuth；公开多用户沙箱是另一条路径。数据在一个 JSON 文件里，请用户自行备份。教学 Agent 已决策挪赛后，不要假装完整教学 Agent 已实现。

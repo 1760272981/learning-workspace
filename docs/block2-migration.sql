@@ -3,6 +3,7 @@
 -- function_backend 使用平台固定私有策略，accessPolicies 传 []。
 -- 受限子集：app schema、uuid/text/integer/timestamptz/jsonb、PRIMARY KEY/UNIQUE/NOT NULL。
 -- 约束仅使用主键、唯一与非空；不加默认值、索引、种子数据或权限语句。
+-- 项目事件表不在此文件；已应用本文件八表的站点另见 docs/project-updates-migration.sql（增量迁移，未执行）。
 
 CREATE TABLE app.lw_users (
   id uuid PRIMARY KEY,

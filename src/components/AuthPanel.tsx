@@ -48,7 +48,8 @@ export function AuthPanel({ error, onClearError, onLogin, onRegister }: AuthPane
         <div className="mb-6">
           <p className="text-xs font-semibold tracking-wide text-leaf-700/70">你的独立学习层</p>
           <h2 className="font-display text-2xl font-semibold text-ink mt-1">登录后，看见自己的知识树</h2>
-          <p className="text-sm text-leaf-700/70 mt-2 leading-relaxed">每个人的学习点只归自己。绑定 agent 时，也使用自己的个人令牌。</p>
+          <p className="text-sm text-leaf-700/70 mt-2 leading-relaxed">注册自己的账号后，学习数据独立。绑定 agent 时，也使用自己的个人令牌。</p>
+          <p className="mt-2 rounded-xl border border-honey-200 bg-honey-50 px-3 py-2 text-xs leading-relaxed text-honey-700">公开 demo 账号是共享可写试用账号，不适合私人数据；需要独立数据请注册自己的账号。</p>
         </div>
 
         <div className="mb-5 grid grid-cols-2 rounded-full border border-leaf-200 bg-white/70 p-1" role="tablist" aria-label="登录或注册">

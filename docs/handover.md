@@ -3,6 +3,35 @@
 初稿整理于 2026-11-16；续进展更新至 2026-11-29。本文件 + 本工作区项目记忆 = 当前权威上下文。
 **注意：原 Desktop 文档包 `C:\Users\Admin\Desktop\learning_workspace_project_pack` 已不存在（2026-11-16 检查）。** 其中的 vision / knowledge-entry-spec / decisions / status / ai-handover / external-review 原文当前读不到；它们的**结论**已沉淀在本文件、项目记忆与代码中。入树规格的可执行实质在 `shared/model.ts` + `skills/learning-capture/SKILL.md` + `evidence/eval-record.md`。如负责人告知 pack 新位置，再恢复原文引用。
 
+## 当前交付状态与未验证项（2026-11-29 审查分支口径）
+
+**当前代码基线**：`review/qoder-workspace@73e5e3b`（`feat: 完成 B1 桌面问答续聊与首次建会话加固`）。GitHub 默认分支 `main` 与该审查分支不同：`main` 为基础学习树/沙箱链路；新版项目更新、B1 项目回顾页与桌面探针在审查分支 `73e5e3b` 及之后。以实际克隆到的提交为准，不由分支名虚构部署版本。
+
+| 对象 | 当前可确认状态 | 不能据此声称 |
+|---|---|---|
+| 公开多用户沙箱 <https://learning-workspace-multi-v5d3qx7uw3a.qoder.zone> | 2026-11-25 真实验收学习点提交/标记/验收/删除、账号隔离、个人令牌，25 项通过；演示账号 `demo` / `demo-2026` 为共享可写账号 | 项目更新、B1 项目回顾、桌面问答已部署到该站点：**待确认**。旧 25 项不能替新版背书，网页 200 也不算部署版本证据。 |
+| 旧站 <https://learning-workspace-v5d3qx7uw3a.qoder.zone> | 历史真实积累展示窗；legacy 匿名策略有残余风险，当前配置未复验 | 绝对公开只读、安全隔离或新版功能已上线 |
+| 本地审查分支 | 已有项目更新页、B1 iframe 问答路线；2026-11-26 有 B1 本地提交/读回证据 | 公网已部署或 Qoder 桌面真机通过 |
+| 桌面首次自动创建 | 功能已实现，真机首次创建结果**待确认**；历史六问六答/超时续聊为已有专用会话证据 | 新版首次自动创建已通过；实际模型无运行证据时写**未知**；授权次数、B1 真机问答、公网部署均待独立证据 |
+
+**评委可验证主路径**：公开沙箱注册或登录 → 提交真实学习点 → 刷新读回 → 标记/验收 → 删除自己的测试点。私人数据注册自己的账号，不写入共享演示账号。
+
+**本地 B1 复现纪律**：Node.js 24+，`npm ci`；设置 `LW_LOCAL_DATA_FILE` 为独立演示库绝对路径（如 `local-data/lw-b1-demo.json`），**绝不碰默认 `lw-local-db.json`**。本轮新增 `demo:b1` / `check:local` 不在公开 `73e5e3b` 中；只有在包含它们的后续提交或本地工作区中才能执行。网页启动后，另一终端用同一环境运行 `npm run demo:b1 -- "$LW_LOCAL_DATA_FILE"`，第三终端用同一路径启动探针，再运行 `npm run check:local`；脚本会拒绝默认真实库。项目更新页按事件 ID `c71fc2a8-70bb-8a74-b447-7d4429121f72` 与果子标题「一条成功回执，只证明它实际走过的那条路」读回。完整可复制命令见 README。
+
+**数据与端口**：普通网页默认 `http://127.0.0.1:8787`，默认空库；MCP 是 stdio、无端口。网页、探针、MCP 通过相同 `LW_LOCAL_DATA_FILE` 共用 JSON 数据，不是共用端口。探针 MCP 默认 `http://127.0.0.1:8791/mcp`；自定义端口时同步 `LOCAL_PORT`、`WORKSPACE_PROBE_PORT`、插件 MCP `url`，使用静态预览时同步 `LW_WORKSPACE_WEB_ORIGIN`。
+
+**B1 正确来源指针**：优先读 [`evidence/project-update-b1-fix.json`](../evidence/project-update-b1-fix.json)，以及本文「7. 比赛硬信息」中的 **2026-11-26 B1 提交与读回段落**。该记录是脚本直连 MCP stdio 后的本地三通道读回，不是 Qoder 连接器实连，也不是云端部署证据。不要用旧版长日志行号或整段日志作为 B1 来源。
+
+**桌面失败恢复**：先“核对桌面状态”，区分未确认创建、已保存未确认投递、等待写回；只能按页面明确确认恢复，绝不自动重发。合成两轮探针不等于 B1 真机通过。
+
+**发布前仍需负责人确认**：公开站是否已发布项目更新/B1/桌面及对应版本；新版桌面首次自动创建、实际模型、授权次数与 B1 真机结果；旧站当前配置与真实积累现状；GitHub 分支/合并发布安排。未取得证据前，文档统一写“待确认”。
+
+---
+
+## 历史记录说明
+
+以下第 1–8 节保留 2026-11-16 至 2026-11-29 的决策与验收轨迹。带有“当前状态”“下一步”“已上线”等字样的旧条目只代表**该条目记录当日**的状态；与上方摘要冲突时，以顶部当前交付状态为准。历史验收不覆盖、不升级为新版项目回顾或桌面验收证据。
+
 ---
 
 ## 1. 产品一句话与红线
@@ -22,7 +51,7 @@
 - 平台：Qoder Sites 全栈；Pro 权益已用探针 A 验证（DB 读写/Functions/匿名公开，四项真实请求通过）。探针函数已撤、匿名授权已撤；`LW_PROBE_KEY` 因平台仍称线上版本引用而暂留（当前 functions=[]，不影响静态站），`lw_probe` 表壳与 2 条合成数据保留。**免费=仅静态**；接口验证≠账号权益。
 - 产品优先：比赛是里程碑不是目标；先做真闭环让负责人自己日用（user #1）。
 
-## 3. 当前状态（2026-11-12 完成）
+## 3. 历史状态快照（2026-11-12，非当前交付状态）
 
 - 已部署**公开**：https://learning-workspace-v5d3qx7uw3a.qoder.zone ；未登录验证过（无 cookie HTTP200+资源200；无 cookie 浏览器上下文渲染树+演示数据标签）。更新=新 actionId+同 projectId。
 - 12 例评估 ALL PASS + 两轮换新会话真实闭环（`evidence/eval-record.md`）。
@@ -156,7 +185,7 @@
 
 ## 7. 比赛硬信息
 
-天池赛题 532536；截止 2026-11-30 18:00；提交=赛题页**论坛帖**（五部分：自我介绍/作品一句话/为什么做/怎么用≤5步/用Qoder过程多截图）+ 公开作品链接 + 所用 Qoder 账号；每赛道 14 队进决赛；需天池实名+阿里云大学生认证。- **2026-11-26 赛前项目事件最小闭环（本会话实现+真实收尾验证）**：按《Qoder_赛前执行交接》实现 project_update 链路：shared/model.ts 项目事件模型（duplicate/conflict/invalid、verified 必须附证据、verificationFreshness 版本归属）；functions update/updates/accept（accept 仅网页会话，令牌不能代记验收）；lw_events 本地表；MCP 新工具 submit_project_update/read_project_updates；skills/project-wrapup（任务后手动收尾协议，自动触发未实测不声称）；前端知识树/项目更新双视图（Agent 报告/实际验证/同步状态/用户验收分开显示，零学习候选正常）。测试：test:updates 41 项（六用例全覆盖）+test:mcp-config 4 项新增，回归 21+12+29+7 全绿，build 通过。**真实小任务=修复审查 B1（MCP 缺凭证静默回落本地→明确 failed）**。任务结束后手动收尾经 scripts/submit-update.ts 真实 MCP stdio 提交两条真实事件：mcp-config-guard=c71fc2a8-70bb-8a74-b447-7d4429121f72、project-update-mvp=c65cab5c-38ba-80e0-bd49-3fbb82ec12b9（版本=工作区快照 ws-2026-11-26-b1fix，base e385f9c，diff sha256 0bcfa61c…）；重复提交返回原事件；MCP/网页 API/页面刷新三通道读回一致（刷新后 tab 计数 2，控制台 0 错误）。**如实标注**：脚本直连非 Qoder 连接器实连（本会话未加载连接器）；云端 lw_events 未迁移未部署，线上两站无此能力，演示用本地；详情视图交互实测被内置浏览器面板未打开阻塞（结构快照已验）；用户验收保持未记录，待负责人亲自在页面操作。本地服务 8787 后台运行中（任务 b94q8jrsn）。
+天池赛题 532536；截止 2026-11-30 18:00；提交=赛题页**论坛帖**（五部分：自我介绍/作品一句话/为什么做/怎么用≤5步/用Qoder过程多截图）+ 公开作品链接 + 所用 Qoder 账号；每赛道 14 队进决赛；需天池实名+阿里云大学生认证。- **2026-11-26 B1 提交与读回（正确引用段落；原始证据 `evidence/project-update-b1-fix.json`）**：按《Qoder_赛前执行交接》实现 project_update 链路：shared/model.ts 项目事件模型（duplicate/conflict/invalid、verified 必须附证据、verificationFreshness 版本归属）；functions update/updates/accept（accept 仅网页会话，令牌不能代记验收）；lw_events 本地表；MCP 新工具 submit_project_update/read_project_updates；skills/project-wrapup（任务后手动收尾协议，自动触发未实测不声称）；前端知识树/项目更新双视图（Agent 报告/实际验证/同步状态/用户验收分开显示，零学习候选正常）。测试：test:updates 41 项（六用例全覆盖）+test:mcp-config 4 项新增，回归 21+12+29+7 全绿，build 通过。**真实小任务=修复审查 B1（MCP 缺凭证静默回落本地→明确 failed）**。任务结束后手动收尾经 scripts/submit-update.ts 真实 MCP stdio 提交两条真实事件：mcp-config-guard=c71fc2a8-70bb-8a74-b447-7d4429121f72、project-update-mvp=c65cab5c-38ba-80e0-bd49-3fbb82ec12b9（版本=工作区快照 ws-2026-11-26-b1fix，base e385f9c，diff sha256 0bcfa61c…）；重复提交返回原事件；MCP/网页 API/页面刷新三通道读回一致（刷新后 tab 计数 2，控制台 0 错误）。**如实标注**：脚本直连非 Qoder 连接器实连（本会话未加载连接器）；云端 lw_events 未迁移未部署，线上两站无此能力，演示用本地；详情视图交互实测被内置浏览器面板未打开阻塞（结构快照已验）；用户验收保持未记录，待负责人亲自在页面操作。本地服务 8787 后台运行中（任务 b94q8jrsn）。
 - **2026-11-26 项目更新首屏三问改造（子代理 2a3a8ac9 执行，主会话验收通过）**：模型加可选 outcome（一句人话结果，纳入内容指纹，旧记录兼容）；Skill 要求后续收尾必填；详情首屏=这轮改了什么（outcome→decisions 首条→首条摘要回退链）/实际验证了什么（scope+环境+来源标记，mock/模拟/假库加「模拟验证」小标，命令与证据原文下沉）/还有什么没查（未验证/待写入/推断/待复验紧凑列+风险汇总行）；逐文件改动、完整 Agent 报告、快照、环境范围进默认折叠技术细节；展示逻辑通用无事件特判。新增 scripts/set-event-outcome.ts（锁+原子写+重算指纹）。**负责人授权的数据补写**：两条真实事件补 outcome（B1=缺凭证明确报错不再静默写本地；MVP=可在项目更新页看改动证据待查项并亲自验收，本地链路），旧/新 hash 见工具输出，acceptance 未动。测试 44+21+4+29 全绿，build 通过。**浏览器真实点击验收**：两条记录从列表点开，首屏三问在 712px 视口免滚动全可见（B1 底部 489px/MVP 617px），技术细节各展开一次证据可追溯，真实点击 tab 后刷新恢复项目更新视图，0 控制台错误。截图 evidence/ui-b1-firstscreen.png、ui-mvp-firstscreen.png。遗留：列表卡片「这一轮改了什么」仍用 changes[0].summary（技术语言），下轮可改读 outcome；知识树图形可理解性按负责人要求留后续。
 
 ## 8. 2026-11-27 至 2026-11-29 续进展
@@ -167,6 +196,6 @@
 - **2026-11-28 首次自动创建专用问答会话功能实现并经主代理审核**：已实现原子创建许可、保存 reservation/save_unknown、持久 state_nonce 防止跨进程 ABA、创建回执条件更新、confirmNativeModel 明确确认、开发线程只读提示；B1 31/31、聊天 38/38、build 通过。**状态边界**：该轮未操作真实 B1 创建或首问；实现随后纳入 2026-11-29 提交。
 - **2026-11-28 本机准备（仅记录当时状态）**：8791 由 PID 7464 运行 workspace-host-probe 0.2.0；8795 静态 dist 已更新，并保留旧 hashed assets 与回滚备份；8788、8795 当时在监听。此记录不代表这些服务当前仍在运行。
 - **2026-11-28 17:28 UTC 真机验收阻断**：能看到 Learning Workspace 桌面联调入口，但 iframe 内控件不可索引、坐标点击未命中；按失败封闭要求停止。未创建新专用会话，未发送 bootstrap、首问或追问，未写回；无新会话 ID、无 HungerG 实际运行或写回证据。原 B1 六问六答不变，自动绑定/运行行均为 0；云端仍为两项 verified、两项 unverified。
-- **2026-11-29 只读环境核对**：公网旧站 https://learning-workspace-v5d3qx7uw3a.qoder.zone 返回 HTTP 200；本机 8787、8788、8791、8795 均未监听。此前本机服务未保持运行，不能把昨晚记录当作当前在线状态。
+- **2026-11-29 只读环境核对（仅历史记录）**：公网旧站 https://learning-workspace-v5d3qx7uw3a.qoder.zone 返回 HTTP 200；本机 8787、8788、8791、8795 均未监听。此前本机服务未保持运行，不能把昨晚记录当作当前在线状态。HTTP 200 只说明当时可访问，不能证明当前配置、新版项目回顾或桌面能力已部署。
 - **2026-11-29 交接入口核对**：旧工作区项目记忆最后修改于 2026-11-16 23:25 +08:00，已停滞；本文件继续作为当前进度入口。
 - **下一步（真机验收仍待执行）**：恢复本机服务后，从 B1 原果子完成“首次自动创建专用问答会话”的真机验收；核对新会话 ID、HungerG 实际执行模型、首问/追问只投递一次并写回同一原果子。云端真实提交与同 ID 读回仍单独待验。

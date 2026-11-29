@@ -8,7 +8,7 @@ import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'node:url'
-import { verificationFreshness, type ProjectEvent, type ProjectUpdateInput } from '../shared/model.ts'
+import { validateProjectUpdate, verificationBadgeLabel, verificationFreshness, type ProjectEvent, type ProjectUpdateInput, type VerificationItem } from '../shared/model.ts'
 import { projectEventUuid } from '../functions/core.ts'
 import { findEvent, loadEvents } from '../functions/database.ts'
 import { submitProjectUpdate } from '../functions/handler.ts'
@@ -135,6 +135,26 @@ const invalid = await callTool('submit_project_update', baseInput({
 }))
 check(invalid.status === 'invalid' && invalid.missing.includes('verifications[0].evidence'), 'verified 缺证据被拒绝（声明不能伪装成通过）')
 
+const completeVerification = baseInput().verifications![0]
+for (const field of ['environment', 'scope', 'revision'] as const) {
+  const missingField = await callTool('submit_project_update', baseInput({
+    run_id: `run-missing-${field}`,
+    verifications: [{ ...completeVerification, [field]: undefined }],
+  }))
+  check(
+    missingField.status === 'invalid' && missingField.missing.includes(`verifications[0].${field}`),
+    `verified 缺 ${field} 被拒绝`,
+    JSON.stringify(missingField.missing),
+  )
+}
+check(validateProjectUpdate(baseInput()).length === 0, 'verified 四项证据元数据完整时校验通过')
+for (const field of ['evidence', 'environment', 'scope', 'revision'] as const) {
+  check(
+    validateProjectUpdate(baseInput({ verifications: [{ ...completeVerification, [field]: '   ' }] })).includes(`verifications[0].${field}`),
+    `verified 的 ${field} 为空白时被拒绝`,
+  )
+}
+
 const inferred = await callTool('submit_project_update', baseInput({
   run_id: 'run-inferred',
   changes: [{ target: 'src/App.tsx', summary: '可能受影响', kind: 'code', sync: 'inferred' }],
@@ -233,6 +253,28 @@ const v2Event: ProjectEvent = { ...ev, source_revision: { type: 'git-commit', re
 check(verificationFreshness(ev.verifications[0], v2Event) === 'stale', 'V2 事件引用 V1 证据显示待复验（不自动继承）')
 check(verificationFreshness({ item: 'x', status: 'verified' }, v2Event) === 'unversioned', '未注明版本的通过证据可辨认')
 check(verificationFreshness(ev.verifications[1], v2Event) === 'unverified', '未验证项保持未验证')
+
+check(verificationBadgeLabel(ev.verifications[0], v1Event) === '实测通过 · 本版本', 'UI：完整当前证据标为实测通过 · 本版本')
+check(verificationBadgeLabel(ev.verifications[0], v2Event) === '旧版本证据 · 待复验', 'UI：完整旧版本证据标为待复验')
+check(verificationBadgeLabel({ item: 'x', status: 'verified' }, v2Event) === 'Agent 记录通过 · 范围/版本待补', 'UI：缺字段历史声明不标为实测')
+check(verificationBadgeLabel({ item: 'x', status: 'verified', evidence: 'ALL PASS', environment: 'Node 24', scope: '自测' }, v2Event) === '通过 · 未注明版本', 'UI：仅缺版本标为未注明版本')
+check(verificationBadgeLabel(ev.verifications[1], v2Event) === '未验证', 'UI：未验证项保持未验证')
+for (const field of ['evidence', 'environment', 'scope'] as const) {
+  check(
+    verificationBadgeLabel({ ...completeVerification, [field]: undefined }, v1Event) === 'Agent 记录通过 · 范围/版本待补',
+    `UI：verified 缺 ${field} 标为 Agent 记录`,
+  )
+}
+
+const historicalVerification: VerificationItem = {
+  item: '旧记录：测试通过',
+  status: 'verified',
+  evidence: 'ALL PASS（当时留存摘要）',
+}
+const historicalEvent = JSON.parse(JSON.stringify({ ...ev, verifications: [historicalVerification] })) as ProjectEvent
+check(verificationFreshness(historicalEvent.verifications[0], historicalEvent) === 'unversioned', '历史缺字段记录读回后 freshness 不崩')
+check(verificationBadgeLabel(historicalEvent.verifications[0], historicalEvent) === 'Agent 记录通过 · 范围/版本待补', '历史缺字段记录仍可读且不伪装实测')
+check(!('environment' in historicalEvent.verifications[0]) && !('scope' in historicalEvent.verifications[0]) && !('revision' in historicalEvent.verifications[0]), '历史记录读取不补写或迁移缺字段')
 
 // ---- 五、云端契约（fetch mock，不证明真实云端） ----
 const cloudConfig = { apiBase: 'https://example.invalid/functions/v1/app', userToken: crypto.randomUUID(), timeoutMs: 50 }

@@ -1,12 +1,13 @@
 import http from 'node:http'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { findEvent } from '../../functions/database.ts'
 import { createFileDb, DEFAULT_LOCAL_DATA_FILE, LOCAL_OWNER } from '../../scripts/file-db.mjs'
-import { QUESTION_MAX_LENGTH, insertAnswer, insertQuestion, listChat } from '../../scripts/chat-store.mjs'
+import { QUESTION_MAX_LENGTH, abandonChatQuestion, insertAnswer, insertQuestion, listChat } from '../../scripts/chat-store.mjs'
 
 const configuredPort = Number(process.env.WORKSPACE_PROBE_PORT || 8791)
 if (!Number.isInteger(configuredPort) || configuredPort < 0 || configuredPort > 65535) throw new Error('invalid_probe_port')
@@ -14,9 +15,11 @@ const port = configuredPort
 const sessionPattern = /^[a-zA-Z0-9_-]{1,128}$/
 const b1SessionId = process.env.LW_B1_TEACHING_SESSION_ID?.trim() || null
 if (b1SessionId && !sessionPattern.test(b1SessionId)) throw new Error('invalid_b1_teaching_session_id')
-const workspaceOrigin = process.env.LW_WORKSPACE_WEB_ORIGIN ?? 'http://127.0.0.1:8795'
+const workspaceOrigin = process.env.LW_WORKSPACE_WEB_ORIGIN || 'http://127.0.0.1:8787'
 const workspacePort = workspaceOrigin.match(/^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/)?.[1]
 if (!workspacePort || Number(workspacePort) > 65535 || new URL(workspaceOrigin).origin !== workspaceOrigin) throw new Error('invalid_workspace_web_origin')
+if (port !== 0 && Number(workspacePort) === port) throw new Error('probe_and_web_ports_must_differ')
+const localDataFile = path.resolve(process.env.LW_LOCAL_DATA_FILE || DEFAULT_LOCAL_DATA_FILE)
 const framePathPattern = /^\/desktop\/[a-f0-9]{48}\/$/
 const uri = 'ui://workspace-host-probe/index.html'
 const mimeType = 'text/html;profile=mcp-app'
@@ -24,7 +27,7 @@ const script = await readFile(new URL('./app.js', import.meta.url), 'utf8')
 const appHtml = (await readFile(new URL('./app.html', import.meta.url), 'utf8')).replace('/* APP_SCRIPT */', () => script)
 const wikiHtml = await readFile(new URL('../../public/repo-wiki-b1.html', import.meta.url), 'utf8')
 const skillText = await readFile(new URL('../../skills/teaching-explain/SKILL.md', import.meta.url), 'utf8')
-const teachingPrinciples = skillText.split('## 解释原则\n')[1]?.split('\n## ')[0]?.trim()
+const teachingPrinciples = skillText.split(/## 解释原则\r?\n/)[1]?.split(/\r?\n## /)[0]?.trim()
 if (!teachingPrinciples) throw new Error('teaching_principles_missing')
 
 const B1 = Object.freeze({
@@ -42,7 +45,7 @@ const CONNECTOR_EVENT_ID = '0b598bd4-d672-89e2-b69d-766d34d78c41'
 const CONNECTOR_TASK_ID = 'qoder-connector-acceptance'
 const B1_RETAINED_SUBMISSION = Object.freeze({
   id: 'B1-SUBMIT',
-  source: 'docs/handover.md:159',
+  source: 'docs/handover.md#7-比赛硬信息（2026-11-26 B1 提交与读回段落）；evidence/project-update-b1-fix.json',
   kind: '留存记录',
   text: '2026-11-26 由 scripts/submit-update.ts 脚本直连真实 MCP stdio 服务提交 B1 事件；重复提交返回原事件；MCP、网页 API、页面刷新三通道按同一事件 ID 读回一致。这不是 Qoder 连接器实连，也不是重新提交。',
 })
@@ -57,7 +60,7 @@ const secret = () => randomBytes(24).toString('hex')
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const success = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value })
 const failure = (text) => ({ isError: true, content: [{ type: 'text', text }] })
-const db = () => localDb ||= createFileDb(process.env.LW_LOCAL_DATA_FILE || DEFAULT_LOCAL_DATA_FILE)
+const db = () => localDb ||= createFileDb(localDataFile)
 
 function prune() {
   const now = Date.now()
@@ -252,6 +255,67 @@ async function compareAndUpdateB1Run(id, expectedStatus, patch) {
   return data.length === 1
 }
 
+function explicitlyAbandonedB1Run(run) {
+  return Boolean(run?.status === 'abandoned' && typeof run.abandoned_at === 'string' && run.abandoned_at
+    && typeof run.abandoned_by === 'string' && run.abandoned_by)
+}
+
+async function clearAbandonedB1Pending(chat, run) {
+  if (!chat?.pending_run_id || chat.pending_run_id !== run?.id || !explicitlyAbandonedB1Run(run)) return false
+  return compareAndUpdateB1Chat(chat.id, {
+    state_nonce: chat.state_nonce,
+    pending_run_id: run.id,
+    pending_request_id: chat.pending_request_id ?? null,
+    pending_state: chat.pending_state ?? null,
+  }, {
+    pending_state: null, pending_request_id: null, pending_run_id: null,
+    pending_question: null, pending_question_hash: null,
+  })
+}
+
+async function findB1Question(chat, requestId) {
+  if (!chat || !requestId) return null
+  const thread = await listChat(db(), { ownerId: LOCAL_OWNER, eventId: chat.event_id, conceptId: chat.concept_id })
+  return thread.find((message) => message.role === 'user' && message.request_id === requestId) ?? null
+}
+
+async function inspectB1DesktopState(chat) {
+  if (!chat) return { state: 'unbound', creation: 'not_started', saving: 'not_started', delivery: 'not_started', writeback: 'not_started',
+    pending_request_id: null, pending_run_id: null, question_saved: false, answer_exists: false, expires_at: null,
+    suggested_actions: ['start_creation'] }
+  const run = chat.pending_run_id ? await readB1Run(chat.pending_run_id) : null
+  const question = await findB1Question(chat, chat.pending_request_id)
+  const thread = question ? await listChat(db(), { ownerId: LOCAL_OWNER, eventId: chat.event_id, conceptId: chat.concept_id }) : []
+  const answerExists = Boolean(question && thread.some((message) => message.role === 'agent' && message.question_id === question.id))
+  const expired = Boolean(run && Date.parse(run.expires_at) <= Date.now())
+  const state = chat.status === 'creating_unknown' ? 'creating_unknown'
+    : chat.status === 'creating' ? 'creating'
+      : chat.pending_state === 'saving' || chat.pending_state === 'save_unknown' ? 'save_unknown'
+        : run && !['answered', 'abandoned'].includes(run.status) ? 'delivery_unknown'
+          : run?.status === 'answered' ? 'answered' : chat.status
+  const suggestedActions = []
+  if (chat.status === 'creating') suggestedActions.push('mark_creation_unknown')
+  else if (chat.status === 'creating_unknown') suggestedActions.push('bind_found_session', 'confirm_not_created')
+  else if (chat.pending_state === 'saving' || chat.pending_state === 'save_unknown') suggestedActions.push('abandon_saved_question')
+  else if (run && ['delivery_unknown', 'accepted', 'abandoned'].includes(run.status)) suggestedActions.push('abandon_wait')
+  else if (expired && run?.status !== 'answered') suggestedActions.push('abandon_wait')
+  return {
+    state,
+    creation: chat.status,
+    saving: chat.pending_request_id ? (question ? 'saved' : chat.pending_run_id ? 'saved' : 'unknown') : 'not_pending',
+    delivery: run?.status ?? 'not_pending',
+    writeback: run?.status === 'answered' ? 'answered' : run ? 'not_answered' : 'not_pending',
+    pending_request_id: chat.pending_request_id ?? null,
+    pending_run_id: chat.pending_run_id ?? null,
+    question_saved: Boolean(question),
+    answer_exists: answerExists,
+    expires_at: run?.expires_at ?? null,
+    expired,
+    question_delivery_state: question?.delivery_state ?? null,
+    suggested_actions: suggestedActions,
+  }
+}
+
 function b1SessionMatches(chat, session) {
   if (!chat || typeof session !== 'string' || !sessionPattern.test(session)) return false
   if (b1SessionId && b1SessionId !== session) return false
@@ -378,7 +442,9 @@ function makeServer() {
     if (existing) {
       if (existing.source_session_id !== session) return failure('该项目已有 B1 专用会话状态；不会向其他来源会话披露或重复创建。')
       if (existing.creation_request_id === requestId) {
-        return success({ state: existing.status, conversation: existing.id, requestId, shouldCreate: false })
+        const restart = existing.status === 'creating' && Boolean(existing.creation_restart_at)
+        const granted = !restart || await compareAndUpdateB1Chat(existing.id, { creation_restart_at: existing.creation_restart_at }, { creation_restart_at: null })
+        return success({ state: existing.status, conversation: existing.id, requestId, shouldCreate: restart && granted })
       }
       return failure('该项目已有 B1 专用会话状态；不会重复创建或覆盖。')
     }
@@ -438,6 +504,109 @@ function makeServer() {
     return failure('已有宿主回执，不能改成未知结果。')
   })
 
+  server.registerTool('inspect_b1_desktop_state', {
+    description: '只读核对 B1 专用会话创建、保存、投递和写回状态；不返回问题正文、写入凭据或自动恢复。',
+    inputSchema: { conversation: z.string().uuid().optional() }, annotations: { readOnlyHint: true }, _meta: appOnly,
+  }, async ({ conversation }, extra) => {
+    const source = extra._meta?.['com.qoder/turnContext']?.sessionId
+    if (typeof source !== 'string' || !sessionPattern.test(source)) return failure('无法验证当前 Qoder 会话。')
+    if (b1SessionId && source !== b1SessionId) return failure('当前会话无权核对此 B1 状态。')
+    const chat = conversation ? await readB1Chat(conversation) : await readB1ProjectChat()
+    if (conversation && (!chat || chat.source_session_id !== source && chat.session_id !== source
+      && chat.prepared_session_id !== source && chat.receipt_session_id !== source)) return failure('此对话不属于当前来源会话。')
+    if (!conversation && chat && chat.creation_kind === 'auto' && chat.source_session_id !== source
+      && chat.session_id !== source && chat.receipt_session_id !== source) return failure('当前来源会话不能核对此 B1 状态。')
+    return success({ conversation: chat?.id ?? null, ...(await inspectB1DesktopState(chat)) })
+  })
+
+  server.registerTool('recover_b1_desktop_state', {
+    description: '用户亲自核对宿主后的显式恢复。不会删除问题/回答、不会自动重发；所有迁移使用 CAS 并持久化审计。',
+    inputSchema: {
+      conversation: z.string().uuid(),
+      action: z.enum(['mark_creation_unknown', 'bind_found_session', 'confirm_not_created', 'abandon_saved_question', 'abandon_wait']),
+      sessionId: z.string().regex(sessionPattern).optional(),
+      confirmUserCheckedHost: z.literal(true),
+    },
+    _meta: appOnly,
+  }, async ({ conversation, action, sessionId, confirmUserCheckedHost }, extra) => {
+    if (confirmUserCheckedHost !== true) return failure('必须由用户亲自核对宿主并明确确认。')
+    const source = extra._meta?.['com.qoder/turnContext']?.sessionId
+    if (typeof source !== 'string' || !sessionPattern.test(source)) return failure('无法验证当前 Qoder 会话。')
+    const chat = await readB1Chat(conversation)
+    if (!chat || (chat.creation_kind === 'auto' ? chat.source_session_id !== source : !b1SessionMatches(chat, source))) {
+      return failure('只有原来源会话可恢复此对话。')
+    }
+    if (b1SessionId && source !== b1SessionId) return failure('当前来源会话无权恢复。')
+    const currentChat = chat.state_nonce ? chat : await ensureB1ChatNonce(chat)
+    if (!currentChat) return failure('无法稳定读取对话状态。')
+    const fence = { id: conversation, state_nonce: currentChat.state_nonce }
+    const audit = { action, source_session_id: source, at: new Date().toISOString(),
+      previous_status: chat.status, previous_pending_state: chat.pending_state ?? null,
+      previous_request_id: chat.pending_request_id ?? null, previous_run_id: chat.pending_run_id ?? null,
+      ...(action === 'bind_found_session' ? { bound_session_id: sessionId } : {}) }
+    const appendAudit = (current) => [...(Array.isArray(current.recovery_audit) ? current.recovery_audit : []), audit].slice(-64)
+    if (action === 'mark_creation_unknown') {
+      if (chat.status !== 'creating' || chat.receipt_session_id) {
+        return failure('只有没有宿主回执的 creating 状态可以标记为创建结果未知。')
+      }
+      if (!await compareAndUpdateB1Chat(conversation, { ...fence, status: 'creating', receipt_session_id: null }, {
+        status: 'creating_unknown', recovery_audit: appendAudit(chat),
+      })) return failure('创建状态已变化；恢复未生效，请重新只读核对。')
+    } else if (action === 'bind_found_session' || action === 'confirm_not_created') {
+      if (chat.status !== 'creating_unknown') return failure('只有 creating_unknown 可以核对创建结果。')
+      if (action === 'bind_found_session') {
+        if (!sessionPattern.test(sessionId || '') || sessionId === source || (b1SessionId && sessionId !== b1SessionId)) {
+          return failure('请提供用户已在宿主找到的有效新会话 ID。')
+        }
+        if (!await compareAndUpdateB1Chat(conversation, { ...fence, status: 'creating_unknown', receipt_session_id: null }, {
+          status: 'awaiting_model', receipt_session_id: sessionId, session_id: null, pending_state: 'awaiting_model',
+          creation_restart_at: null, recovery_audit: appendAudit(chat),
+        })) return failure('创建状态已变化；恢复未生效，请重新只读核对。')
+      } else {
+        if (chat.receipt_session_id) return failure('已有会话回执，不能声明未创建。')
+        if (!await compareAndUpdateB1Chat(conversation, { ...fence, status: 'creating_unknown', receipt_session_id: null }, {
+          status: 'creating', creation_restart_at: new Date().toISOString(), recovery_audit: appendAudit(chat),
+        })) return failure('创建状态已变化；恢复未生效，请重新只读核对。')
+      }
+    } else if (action === 'abandon_saved_question') {
+      if (!chat.pending_request_id || chat.pending_run_id || !['saving', 'save_unknown'].includes(chat.pending_state)) {
+        return failure('只有保存未知且没有运行记录的状态可以废弃旧问题。')
+      }
+      const question = await findB1Question(chat, chat.pending_request_id)
+      if (question) await abandonChatQuestion(db(), { ownerId: LOCAL_OWNER, eventId: chat.event_id, questionId: question.id, requestId: chat.pending_request_id })
+      if (!await compareAndUpdateB1Chat(conversation, { ...fence, pending_state: chat.pending_state,
+        pending_request_id: chat.pending_request_id, pending_run_id: null }, {
+        status: 'ready', pending_state: null, pending_request_id: null, pending_run_id: null,
+        pending_question: null, pending_question_hash: null, recovery_audit: appendAudit(chat),
+      })) return failure('保存状态已变化；请重新只读核对，不要重发。')
+    } else {
+      const run = chat.pending_run_id ? await readB1Run(chat.pending_run_id) : null
+      if (!chat.pending_run_id) {
+        const previousAudit = Array.isArray(chat.recovery_audit) ? chat.recovery_audit.at(-1) : null
+        if (previousAudit?.action === 'abandon_wait' && previousAudit.source_session_id === source) {
+          return success({ conversation, action, state: chat.status, ...(await inspectB1DesktopState(chat)) })
+        }
+        return failure('只有投递未知或等待写回的运行可以放弃等待。')
+      }
+      if (!run || !['delivery_unknown', 'accepted', 'abandoned'].includes(run.status)
+        || (run.status === 'abandoned' && !explicitlyAbandonedB1Run(run))) {
+        return failure('只有投递未知或等待写回的运行可以放弃等待。')
+      }
+      const question = await findB1Question(chat, chat.pending_request_id)
+      if (question) await abandonChatQuestion(db(), { ownerId: LOCAL_OWNER, eventId: chat.event_id, questionId: question.id, requestId: chat.pending_request_id })
+      if (run.status !== 'abandoned' && !await compareAndUpdateB1Run(run.id, run.status, {
+        status: 'abandoned', abandoned_at: new Date().toISOString(), abandoned_by: source,
+      })) return failure('运行状态已变化；请重新只读核对。')
+      if (!await compareAndUpdateB1Chat(conversation, { ...fence, pending_run_id: run.id,
+        pending_request_id: chat.pending_request_id, pending_state: chat.pending_state ?? null }, {
+        pending_state: null, pending_request_id: null, pending_run_id: null, pending_question: null, pending_question_hash: null,
+        recovery_audit: appendAudit(chat),
+      })) return failure('对话状态已变化；运行已放弃等待，请刷新核对，不要重发。')
+    }
+    const recovered = await readB1Chat(conversation)
+    return success({ conversation, action, state: recovered.status, ...(await inspectB1DesktopState(recovered)) })
+  })
+
   server.registerTool('open_b1_teaching', {
     title: 'B1 项目讲解',
     description: '在当前会话打开 Learning Workspace，使用现有的 B1 果子问答。',
@@ -461,10 +630,14 @@ function makeServer() {
         return success({ mode: 'workspace', workspaceOrigin, canAsk: true,
           ...(b1SessionId ? {} : { desktopState: { state: 'unbound' } }) })
       }
+      if (chat.status === 'creating' && chat.creation_restart_at && chat.pending_request_id && chat.pending_question) {
+        return success({ mode: 'workspace', workspaceOrigin, canAsk: true, conversation: chat.id,
+          desktopState: { state: 'unbound', requestId: chat.pending_request_id, question: chat.pending_question } })
+      }
       if (chat.status === 'creating' || chat.status === 'creating_unknown') {
         return success({ mode: 'workspace', workspaceOrigin, canAsk: false,
           readOnlyReason: 'B1 专用会话创建结果尚未确认；请核对宿主会话，不能重建或重发。',
-          desktopState: { state: chat.status } })
+          conversation: chat.id, desktopState: { state: chat.status } })
       }
       if (chat.pending_state === 'saving' || chat.pending_state === 'save_unknown') {
         const reserved = chat.pending_request_id ? await readB1Request(chat.id, chat.pending_request_id) : null
@@ -472,14 +645,14 @@ function makeServer() {
           readOnlyReason: reserved
             ? '上一问的保存或投递状态尚未确认；请在原果子查看已存问题，不会再次保存或发送。'
             : '上一问的保存状态尚未确认；请在原果子或宿主核对，不会再次保存或发送。',
-          desktopState: { state: reserved ? 'delivery_unknown' : 'save_unknown' } })
+          conversation: chat.id, desktopState: { state: reserved ? 'delivery_unknown' : 'save_unknown' } })
       }
       if (chat.pending_run_id) {
         const pending = await readB1Run(chat.pending_run_id)
-        if (pending && pending.status !== 'answered') {
+        if (pending && pending.status !== 'answered' && !explicitlyAbandonedB1Run(pending)) {
           return success({ mode: 'workspace', workspaceOrigin, canAsk: false,
             readOnlyReason: '上一问的投递或写回状态尚未确认；请核对原问题，不能重发。',
-            desktopState: { state: 'delivery_unknown' } })
+            conversation: chat.id, desktopState: { state: 'delivery_unknown' } })
         }
       }
       if (chat.status === 'awaiting_model') {
@@ -520,7 +693,7 @@ function makeServer() {
       if (chat.pending_request_id && !chat.pending_run_id) {
         return success({ mode: 'workspace', workspaceOrigin, canAsk: false,
           readOnlyReason: '上一问的保存状态尚未确认；请核对原问题，不能重发。',
-          desktopState: { state: 'save_unknown' } })
+          conversation: chat.id, desktopState: { state: 'save_unknown' } })
       }
       return success({ mode: 'workspace', workspaceOrigin, canAsk: true, ...(chat.session_id ? { conversation: chat.id } : {}) })
     } catch {
@@ -613,7 +786,14 @@ function makeServer() {
     }
     if (chat.pending_run_id) {
       const pending = await readB1Run(chat.pending_run_id)
-      if (pending && pending.status !== 'answered') return failure('上一问仍在等待写回；不会再次投递。')
+      if (pending && pending.status !== 'answered' && !explicitlyAbandonedB1Run(pending)) {
+        return failure('上一问仍在等待写回；不会再次投递。')
+      }
+      if (explicitlyAbandonedB1Run(pending)) {
+        if (!await clearAbandonedB1Pending(chat, pending)) return failure('对话 pending 状态已变化；没有保存问题，也不会重试。')
+        chat = await readB1Chat(chat.id)
+        if (!chat) return failure('对话状态读取失败；没有保存问题，也不会重试。')
+      }
     }
     if (chat.creation_kind === 'legacy' && chat.pending_request_id && !chat.pending_run_id) {
       return failure('上一问的保存状态尚未确认；不会再次投递。')
@@ -648,7 +828,7 @@ function makeServer() {
       }, reservation)
       if (!reserved) return failure('保存状态已变化；没有保存问题，也不会重试。')
       const saved = await insertQuestion(db(), {
-        ownerId: LOCAL_OWNER, projectId: scope.event.project_id, eventId, conceptId, text: question.trim(), provider: B1.provider,
+        ownerId: LOCAL_OWNER, projectId: scope.event.project_id, eventId, conceptId, text: question.trim(), provider: B1.provider, requestId,
       })
       await insertB1Run({
         id, conversation_id: chat.id, request_id: requestId, event_id: eventId, concept_id: conceptId,
@@ -711,7 +891,7 @@ function makeServer() {
         ownerId: LOCAL_OWNER, questionId: run.question_id, text: answer, source: B1.source, runtime: { provider: B1.provider },
       })
       let marked = false
-      for (const expected of ['delivery_unknown', 'accepted']) {
+      for (const expected of ['delivery_unknown', 'accepted', 'abandoned']) {
         const current = await readB1Run(id)
         if (current?.status === 'answered') {
           marked = current.answer_hash === digest(answer)
@@ -736,7 +916,15 @@ function makeServer() {
 
 let boundPort = port
 const listener = http.createServer(async (req, res) => {
-  if (req.headers.host !== `127.0.0.1:${boundPort}` || req.headers.origin || req.url !== '/mcp') { res.writeHead(403).end(); return }
+  if (req.headers.host !== `127.0.0.1:${boundPort}` || req.headers.origin) { res.writeHead(403).end(); return }
+  if (req.url === '/health') {
+    if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return }
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify({ ok: true, mode: 'probe', data_file: localDataFile,
+      workspace_origin: workspaceOrigin, mcp_url: `http://127.0.0.1:${boundPort}/mcp` }))
+    return
+  }
+  if (req.url !== '/mcp') { res.writeHead(404).end(); return }
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   const mcp = makeServer()
   res.once('close', () => void mcp.close().catch(() => {}))
@@ -752,4 +940,5 @@ listener.listen(port, '127.0.0.1', () => {
   const address = listener.address()
   boundPort = address && typeof address === 'object' ? address.port : port
   console.log(`Qoder 探针本地 MCP 已就绪：127.0.0.1:${boundPort}`)
+  console.log(`LW_LOCAL_DATA_FILE=${localDataFile}`)
 })

@@ -1,6 +1,7 @@
 import { useState, useRef, type ReactNode } from 'react'
 import type { Concept, ProjectEvent, Store, VerificationItem } from '../types'
 import { verificationFreshness } from '../types'
+import { verificationBadgeLabel } from '../../shared/model'
 import { EventChat } from './EventChat'
 import { B1_CONNECTOR_EVENT_ID, B1NextChecks, b1FruitTitle, isB1 } from './B1Evidence'
 
@@ -35,11 +36,15 @@ function cardPendingItem(event: ProjectEvent) {
 }
 
 function VerificationBadge({ v, event }: { v: VerificationItem; event: ProjectEvent }) {
-  const freshness = verificationFreshness(v, event)
-  if (freshness === 'unverified') return <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 border border-slate-300 text-slate-600">未验证</span>
-  if (freshness === 'current') return <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] bg-leaf-100 border border-leaf-300 text-leaf-800">实测通过 · 本版本</span>
-  if (freshness === 'stale') return <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] bg-honey-100 border border-honey-300 text-honey-700">旧版本证据 · 待复验</span>
-  return <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] bg-honey-100 border border-honey-300 text-honey-700">通过 · 未注明版本</span>
+  const label = verificationBadgeLabel(v, event)
+  const style = label === '实测通过 · 本版本'
+    ? 'bg-leaf-100 border-leaf-300 text-leaf-800'
+    : label === '未验证'
+      ? 'bg-slate-100 border-slate-300 text-slate-600'
+      : label === 'Agent 记录通过 · 范围/版本待补'
+        ? 'bg-slate-100 border-slate-300 text-slate-600'
+        : 'bg-honey-100 border-honey-300 text-honey-700'
+  return <span className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] border ${style}`}>{label}</span>
 }
 
 function EvidenceText({ text }: { text: string }) {
@@ -192,7 +197,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
       {b1 && <B1NextChecks hasConnectorEvidence={hasConnectorEvidence} onOpenFruit={b1Fruit ? () => onOpenConcept(b1Fruit.id) : undefined} />}
 
       {!b1 && verifiedItems.length > 0 && (
-        <Section title="实际验证了什么" hint="只展示有证据的验证记录">
+        <Section title="验证记录与证据" hint="字段完整的记录才标为本版本实测">
           <ul className="divide-y divide-leaf-100">
             {verifiedItems.map((v, i) => {
               const url = firstHttpUrl(v.evidence)
@@ -423,7 +428,7 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
           ) : (
             <ul className="mt-3 space-y-2">
               {events.map((e) => {
-                const verified = e.verifications.filter((v) => v.status === 'verified').length
+                const evidenceCount = e.verifications.filter((v) => v.status === 'verified' && Boolean(v.evidence?.trim())).length
                 const changeSummary = e.outcome?.trim() || e.decisions[0]?.decision.trim() || e.changes[0]?.summary.trim()
                 const pendingItem = cardPendingItem(e)
                 return (
@@ -438,7 +443,7 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-leaf-700">
                         <span>{e.project_id}</span>
                         <time dateTime={e.received_at}>{fmtTime(e.received_at)}</time>
-                        <span>{verified ? `${verified} 项有验证记录` : '暂无验证记录'}</span>
+                        <span>{evidenceCount ? `有证据 ${evidenceCount}` : '暂无证据'}</span>
                       </div>
                     </button>
                   </li>

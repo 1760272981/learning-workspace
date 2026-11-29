@@ -112,6 +112,15 @@ export async function fetchSession(): Promise<Session | null> {
   }
 }
 
+export async function fetchLocalDataId(): Promise<string | null> {
+  try {
+    const value = await requestJson('/api/health', { signal: AbortSignal.timeout(4000) }) as { mode?: unknown, data_id?: unknown }
+    return value?.mode === 'local' && typeof value.data_id === 'string' && value.data_id ? value.data_id : null
+  } catch {
+    return null
+  }
+}
+
 export async function login(username: string, password: string): Promise<User> {
   return userFrom(await requestJson(`${API_PATH}/login`, {
     method: 'POST',
@@ -218,7 +227,8 @@ export interface ChatMessage {
   provider?: string
   model?: string
   requested_model?: string
-  state?: 'running' | 'failed' | 'idle'
+  state?: 'running' | 'failed' | 'idle' | 'abandoned'
+  delivery_state?: 'abandoned'
   error?: string
 }
 
