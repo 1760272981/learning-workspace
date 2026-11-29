@@ -11,6 +11,7 @@ import { createFileDb, LOCAL_OWNER } from './file-db.mjs'
 import { insertAnswer, insertQuestion, listChat } from './chat-store.mjs'
 import { createLocalServer } from './local-server.mjs'
 import { submitProjectUpdate } from '../functions/handler.ts'
+import { getChatStatus, type ChatStatusInput } from '../src/components/chat-status.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'lw-chat-test-'))
 const file = join(temp, 'test.json')
@@ -35,6 +36,41 @@ let checks = 0
 const check = (ok: boolean, label: string) => { assert.ok(ok, label); checks++; console.log(`PASS ${label}`) }
 
 try {
+  const readyThread: ChatStatusInput['thread'] = {
+    messages: [], providers: [{ id: 'qoder', name: 'Qoder CN SDK' }],
+    agent: { provider: 'qoder', name: 'Qoder CN SDK', model: 'hmodel', busy: false },
+  }
+  const baseStatus: ChatStatusInput = {
+    desktop: false, hostReady: false, hostCapability: '', hostStatus: '正在连接 Qoder 桌面…', thread: readyThread,
+    readError: null, models: [{ id: 'hmodel', label: 'HungerG', cost: null }], connectionError: null,
+    sending: false, configuring: false, busy: false, waitingForDesktopReply: false,
+    unknownDelivery: false, desktopFlow: '', pendingRequestId: '',
+  }
+  const status = (patch: Partial<ChatStatusInput> = {}) => getChatStatus({ ...baseStatus, ...patch })
+  check(status().canSend && status().text.includes('本机 SDK'), '真实本机 SDK 绑定且模型可用时允许发送')
+  check(!status({ thread: null }).canSend && status({ thread: null }).tone === 'loading', '问答加载中不显示为缺失')
+  check(!status({ thread: null, readError: '读取失败' }).canSend && status({ thread: null, readError: '读取失败' }).text.includes('读取失败'), '问答读取失败显示实际原因')
+  check(!status({ thread: { ...readyThread!, agent: null } }).canSend, '有历史但未绑定 Agent 时禁止发送')
+  check(!status({ thread: { ...readyThread!, agent: { ...readyThread!.agent!, model: null } } }).canSend, '已绑定但未选模型时禁止发送')
+  check(!status({ models: null }).canSend && status({ models: null }).tone === 'loading', '模型目录加载中不误判为不可用')
+  check(!status({ models: [{ id: 'other', label: '其他', cost: null }] }).canSend, '所选模型不在当前目录时禁止发送')
+  check(!status({ connectionError: 'Qoder 独立接入尚未认证' }).canSend && status({ connectionError: 'Qoder 独立接入尚未认证' }).text.includes('尚未认证'), 'SDK 未认证时显示实际阻断原因')
+  check(!status({ desktop: true, hostReady: false, hostStatus: '全局入口历史仅可阅读' }).canSend
+    && status({ desktop: true, hostReady: false, hostStatus: '全局入口历史仅可阅读' }).text.includes('历史仅可阅读'), '桌面全局入口即使有历史也不允许发送')
+  check(status({ desktop: true, hostReady: true, hostCapability: 'send', hostStatus: '已绑定' }).canSend, '桌面当前线程实际就绪才允许发送')
+  check(!status({ desktop: true, hostReady: true, hostStatus: '已连接' }).canSend, '桌面未披露发送能力时失败封闭')
+  const createReason = '可以开始创建专用会话；首问会先保存，待你在原生确认模型后再投递。'
+  check(status({ desktop: true, hostReady: true, hostCapability: 'create', desktopFlow: 'unbound', hostStatus: createReason }).canSend
+    && status({ desktop: true, hostReady: true, hostCapability: 'create', desktopFlow: 'unbound', hostStatus: createReason }).text.includes('创建专用会话'), '无 pending 的 unbound 只允许开始安全创建')
+  check(!status({ desktop: true, hostReady: true, hostCapability: 'send', desktopFlow: 'unbound', hostStatus: '可发送' }).canSend, 'unbound 状态不能冒充已绑定发送')
+  check(status({ desktop: true, hostReady: true, hostCapability: 'confirm_model', desktopFlow: 'awaiting_model', pendingRequestId: 'request-1', hostStatus: '待确认' }).canSend, '待原生模型确认时只允许确认后投递原首问')
+  check(!status({ desktop: true, hostReady: true, hostCapability: 'confirm_model', desktopFlow: 'awaiting_model', hostStatus: '待确认' }).canSend, '缺少原首问请求 ID 时禁止投递')
+  check(status({ desktop: true, hostReady: true, hostCapability: 'send_pending', desktopFlow: 'ready_to_send', pendingRequestId: 'request-1', hostStatus: '待投递' }).canSend, 'ready_to_send 只允许投递已有首问')
+  check(!status({ desktop: true, hostReady: true, hostCapability: 'send', desktopFlow: 'ready_to_send', pendingRequestId: 'request-1', hostStatus: '待投递' }).canSend, '待投递首问不能按普通发送放行')
+  check(!status({ desktop: true, hostReady: true, hostCapability: 'send', waitingForDesktopReply: true }).canSend, '桌面等待写回时禁止重复发送')
+  check(!status({ desktop: true, hostReady: true, hostCapability: 'send', unknownDelivery: true }).canSend, '桌面投递未确认时禁止重复发送')
+  check(!status({ busy: true }).canSend, '本机 Agent 回答中时禁止并发发送')
+
   const event = await submitProjectUpdate(db, LOCAL_OWNER, {
     project: 'p', task_id: 'task', run_id: 'run', task_title: '测试事件',
     source_revision: { type: 'git-commit', ref: 'abc' }, agent_report: '测试记录',

@@ -6,6 +6,7 @@ import { AddKnowledgeModal } from './components/AddKnowledgeModal'
 import { LandingPage } from './components/LandingPage'
 import { TokenPanel } from './components/TokenPanel'
 import { ProjectUpdates } from './components/ProjectUpdates'
+import { isConnectorEvidence } from './components/B1Evidence'
 import { ToastStack, type ToastItem } from './components/Toast'
 import { useKnowledgeStore } from './hooks/useKnowledgeStore'
 import { useProjectUpdates } from './hooks/useProjectUpdates'
@@ -164,12 +165,17 @@ export default function App() {
   const sourceEvent = activeConcept && [...activeConcept.applications].reverse().map((application) =>
     updates.events.find((event) => event.project_id === projectId && application.output_ref === `event:${event.id}`)
   ).find(Boolean)
+  const connectorEvent = updates.events.find((event) => event.project_id === projectId && isConnectorEvidence(event))
   const detail = activeConcept && (
     <NodeDetail
       key={activeConcept.id}
       concept={activeConcept}
       markStatus={marks[activeConcept.id]}
       sourceEvent={sourceEvent || undefined}
+      sourceLoading={updates.loading}
+      sourceLoaded={updates.loaded}
+      sourceError={updates.error}
+      connectorEvent={connectorEvent}
       chatEnabled={mode === 'local'}
       onClose={() => setActiveId(null)}
       onMark={handleMark}

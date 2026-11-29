@@ -3,7 +3,7 @@ import type { Concept, ProjectEvent, Store, VerificationItem } from '../types'
 import { verificationFreshness } from '../types'
 import { verificationBadgeLabel } from '../../shared/model'
 import { EventChat } from './EventChat'
-import { B1_CONNECTOR_EVENT_ID, B1NextChecks, b1FruitTitle, isB1 } from './B1Evidence'
+import { B1NextChecks, b1FruitTitle, isB1, isConnectorEvidence } from './B1Evidence'
 
 interface Props {
   events: ProjectEvent[]
@@ -27,7 +27,7 @@ const fmtTime = (iso: string) => {
 const truncate = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text
 
 function cardPendingItem(event: ProjectEvent) {
-  if (isB1(event)) return '云端提交与读回仍待验；可查看后续本机连接器实测。'
+  if (isB1(event)) return '云端提交与读回仍待验；后续本机连接器记录的原始回执与提交当时读回待核对。'
   const unverified = event.verifications.filter((v) => v.status === 'unverified')
   if (unverified.length) return unverified.map((v) => v.item).join('、')
   if (event.risks.length > 0) return event.risks[0].text
@@ -120,14 +120,14 @@ function TechSection({ title, hint, children }: { title: string; hint?: string; 
   )
 }
 
-function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEnabled, hasConnectorEvidence }: {
+function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEnabled, connectorEvent }: {
   event: ProjectEvent
   onBack: () => void
   onAccept: Props['onAccept']
   concepts: Concept[]
   onOpenConcept: (id: string) => void
   chatEnabled: boolean
-  hasConnectorEvidence: boolean
+  connectorEvent?: ProjectEvent
 }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -155,7 +155,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
     ...event.verifications.filter((v) => v.status === 'unverified').map((v, i) => ({
       key: `verification-${i}`,
       label: '未验证' as const,
-      text: v.scope?.trim() || v.item,
+      text: `${v.item}${v.scope?.trim() ? `：${v.scope.trim()}` : ''}`,
     })),
     ...event.changes.filter((c) => c.sync !== 'updated').map((c, i) => ({
       key: `change-${i}`,
@@ -165,7 +165,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
     ...staleVerified.map((v, i) => ({
       key: `stale-${i}`,
       label: '待复验' as const,
-      text: v.scope?.trim() || v.item,
+      text: `${v.item}${v.scope?.trim() ? `：${v.scope.trim()}` : ''}`,
     })),
   ]
 
@@ -194,7 +194,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
         </Section>
       )}
 
-      {b1 && <B1NextChecks hasConnectorEvidence={hasConnectorEvidence} onOpenFruit={b1Fruit ? () => onOpenConcept(b1Fruit.id) : undefined} />}
+      {b1 && <B1NextChecks connectorEvent={connectorEvent} onOpenFruit={b1Fruit ? () => onOpenConcept(b1Fruit.id) : undefined} />}
 
       {!b1 && verifiedItems.length > 0 && (
         <Section title="验证记录与证据" hint="字段完整的记录才标为本版本实测">
@@ -244,7 +244,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
         </Section>
       )}
 
-      {chatEnabled && <EventChat key={event.id} eventId={event.id} />}
+      {chatEnabled && <EventChat key={event.id} eventId={event.id} connectorAvailable={Boolean(connectorEvent)} />}
 
       <Section title="用户验收" hint="只能由你本人记录，Agent 不代记">
         {event.acceptance ? (
@@ -406,7 +406,7 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
         <EventDetail key={active.id} event={active} onBack={() => { onBackFromEvent(); setActiveId(null) }} onAccept={onAccept}
           concepts={projects[active.project_id]?.concepts ?? []}
           onOpenConcept={(id) => onOpenConcept(active.project_id, id)} chatEnabled={chatEnabled}
-          hasConnectorEvidence={events.some((event) => event.id === B1_CONNECTOR_EVENT_ID && event.project_id === active.project_id && event.task_id === 'qoder-connector-acceptance')} />
+          connectorEvent={events.find((event) => isConnectorEvidence(event) && event.project_id === active.project_id)} />
       ) : (
         <div className="h-full overflow-y-auto px-4 sm:px-6 py-4">
           <div className="mx-auto max-w-4xl">

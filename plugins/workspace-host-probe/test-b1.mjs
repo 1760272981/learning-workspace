@@ -205,6 +205,7 @@ test('thread entry returns workspace mode and resource declares the exact frame 
   assert.equal(readOnly.conversation, undefined)
   assert.deepEqual(await probe.call('open_b1_teaching', {}, runtimeSession), {
     mode: 'workspace', workspaceOrigin, canAsk: true,
+    capability: 'send', reason: '当前已配置专用会话，可以发送新问题或追问。',
   })
   assert.match(probe.output, /B1 thread open: trusted_session=no/)
   assert.match(probe.output, /B1 thread open: trusted_session=yes/)
@@ -281,12 +282,16 @@ test('actual fruit questions bind to the first valid runtime session and follow-
   const connector = context.later_connector_evidence
   assert.equal(connector.event_id, connectorId)
   assert.equal(connector.task_id, connectorEvent.task_id)
-  assert.equal(connector.observed_on, '2026-11-28')
-  assert.match(connector.text, /冻结载荷在提交前写成.*仍标为 unverified.*不回填 B1 当时的验证.*不能证明云端/)
+  assert.equal(connector.record_received_at, connectorEvent.received_at)
+  assert.equal(connector.evidence_type, '项目事件记录')
+  assert.equal(connector.verification_status, 'unverified')
+  assert.equal(connector.status, 'receipt_and_readback_pending')
+  assert.match(connector.text, /当前本机库可按事件 ID.*读到这条后续项目记录.*标为 unverified.*仓库未附独立原始提交回执.*提交当时的页面读回也待核对/)
+  assert.doesNotMatch(first.prompt, /后来独立连接器本机提交与读回单独引用/)
   assert.deepEqual((await listChat(db, { ...chats, conceptId: fruitId })).find(({ id }) => id === first.questionId)?.text, firstQuestion.trim())
   await probe.reject('prepare_b1_fruit_turn', { ...scoped, conversation: first.conversation, question: '前一问仍未完成' }, runtimeSession)
   await probe.reject('prepare_b1_fruit_turn', { ...scoped, conceptId: alternateFruitId, conversation: first.conversation, question: '不能串果子' }, runtimeSession)
-  const firstAnswer = 'B1 当时连接器未验证 [B1-V3]，后来独立测试才完成本机提交与读回 [B1-CONNECTOR]；不代表云端通过 [B1-V4]。'
+  const firstAnswer = 'B1 当时连接器未验证 [B1-V3]；后续本机记录可按 ID 读到，但原始回执与提交当时读回仍待核对 [B1-CONNECTOR]；云端也未通过 [B1-V4]。'
   await probe.reject('return_b1_turn', { ...args, answer: firstAnswer })
   await probe.reject('return_b1_turn', { ...args, answer: firstAnswer }, 'invalid session')
   await probe.reject('return_b1_turn', { ...args, write_key: 'b'.repeat(48), answer: firstAnswer }, runtimeSession)
@@ -299,6 +304,7 @@ test('actual fruit questions bind to the first valid runtime session and follow-
   await probe.reject('return_b1_turn', { ...args, answer: '覆盖回答 [B1-V3]' }, runtimeSession)
   assert.deepEqual(await probe.call('open_b1_teaching', {}, runtimeSession), {
     mode: 'workspace', workspaceOrigin, canAsk: true, conversation: first.conversation,
+    capability: 'send', reason: '当前已绑定专用会话，可以发送新问题或追问。',
   })
   const beforeNoMeta = (await listChat(db, { ...chats, conceptId: fruitId })).filter(({ role }) => role === 'user').length
   await probe.reject('prepare_b1_fruit_turn', {
@@ -317,7 +323,7 @@ test('actual fruit questions bind to the first valid runtime session and follow-
   assert.equal(secondTurn.context.question, secondQuestion)
   assert.deepEqual(secondTurn.context.recent_messages, [{ role: 'user', text: firstQuestion.trim() }, { role: 'agent', text: firstAnswer }])
   assert.doesNotMatch(second.prompt, /OLD-(QUESTION|ANSWER)-SENTINEL/)
-  const secondAnswer = '取独立回执 ID，在同一个本地 Workspace 按 ID 和内容核对 [B1-CONNECTOR]。'
+  const secondAnswer = '先取这次提交自己的回执 ID，再在同一个本地 Workspace 按 ID 和内容核对；后续项目记录存在不代表这一步已经完成 [B1-CONNECTOR]。'
   await probe.reject('return_b1_turn', { ...secondTurn.args, answer: secondAnswer }, 'different-session')
   await probe.call('return_b1_turn', { ...secondTurn.args, answer: secondAnswer }, runtimeSession)
   const thread = await listChat(db, { ...chats, conceptId: fruitId })
@@ -341,7 +347,10 @@ test('completed B1 binding survives run expiry while old tickets stay invalid', 
   const clockFile = join(temp, 'ttl-clock')
   await writeFile(clockFile, '0')
   const ttl = await startProbe(file, runtimeSession, clockFile)
-  assert.deepEqual(await ttl.call('open_b1_teaching', {}, runtimeSession), { mode: 'workspace', workspaceOrigin, canAsk: true })
+  assert.deepEqual(await ttl.call('open_b1_teaching', {}, runtimeSession), {
+    mode: 'workspace', workspaceOrigin, canAsk: true,
+    capability: 'send', reason: '当前已配置专用会话，可以发送新问题或追问。',
+  })
   const firstQuestion = '超过十五分钟后还能接着问吗？'
   const firstRequestId = crypto.randomUUID()
   const firstArgs = { ...scoped, requestId: firstRequestId, question: firstQuestion }
@@ -358,6 +367,7 @@ test('completed B1 binding survives run expiry while old tickets stay invalid', 
   await ttl.call('return_b1_turn', { ...firstTurn.args, answer: firstAnswer }, runtimeSession)
   assert.deepEqual(await ttl.call('open_b1_teaching', {}, runtimeSession), {
     mode: 'workspace', workspaceOrigin, canAsk: true, conversation: first.conversation,
+    capability: 'send', reason: '当前已绑定专用会话，可以发送新问题或追问。',
   })
   const wrongSessionDuplicate = await ttl.raw('prepare_b1_fruit_turn', {
     ...firstArgs, conversation: first.conversation,
@@ -488,6 +498,9 @@ test('auto creation persists one receipt, requires the trusted new thread and na
   const question = '首次提问应该在哪条专用会话回答？'
   let auto = await startProbe(file)
   assert.deepEqual((await auto.call('open_b1_teaching', {}, sourceSession)).desktopState, { state: 'unbound' })
+  const initial = await auto.call('open_b1_teaching', {}, sourceSession)
+  assert.equal(initial.capability, 'create')
+  assert.match(initial.reason, /首问会先保存/)
   const beginArgs = { requestId, ...scoped, question }
   const duplicates = await Promise.all([auto.call('begin_b1_desktop_creation', beginArgs, sourceSession), auto.call('begin_b1_desktop_creation', beginArgs, sourceSession)])
   assert.equal(duplicates[0].conversation, duplicates[1].conversation)
@@ -511,6 +524,8 @@ test('auto creation persists one receipt, requires the trusted new thread and na
   assert.deepEqual(sourceView.desktopState, { state: 'created' })
   const awaiting = await auto.call('open_b1_teaching', {}, createdSession)
   assert.equal(awaiting.canAsk, true)
+  assert.equal(awaiting.capability, 'confirm_model')
+  assert.match(awaiting.reason, /先在 Qoder 原生完成模型选择与确认/)
   assert.equal(awaiting.conversation, duplicates[0].conversation)
   assert.deepEqual(awaiting.desktopState, { state: 'awaiting_model', requestId, question })
 
@@ -542,7 +557,8 @@ test('auto creation persists one receipt, requires the trusted new thread and na
   await stopProbe(auto)
   auto = await startProbe(file)
   const bound = await auto.call('open_b1_teaching', {}, createdSession)
-  assert.deepEqual(bound, { mode: 'workspace', workspaceOrigin, canAsk: true, conversation: first.conversation })
+  assert.deepEqual(bound, { mode: 'workspace', workspaceOrigin, canAsk: true, conversation: first.conversation,
+    capability: 'send', reason: '当前已绑定专用会话，可以发送新问题或追问。' })
   const devView = await auto.call('open_b1_teaching', {}, sourceSession)
   assert.equal(devView.canAsk, false)
   assert.deepEqual(devView.desktopState, { state: 'bound_elsewhere' })
@@ -564,6 +580,29 @@ test('auto creation persists one receipt, requires the trusted new thread and na
   assert.ok(finalThread.some(({ text }) => text === 'OLD-B1-HISTORY-SENTINEL'))
   assert.ok(finalThread.some(({ text }) => text === 'OLD-B1-ANSWER-SENTINEL'))
   assert.equal((await autoDb.from('lw_events').select('*').eq('id', b1)).data[0].acceptance, null)
+})
+
+test('ready_to_send discloses only the persisted pending first question', async () => {
+  const file = join(temp, 'ready-to-send.json')
+  const readyDb = createFileDb(file)
+  await insertEvent(readyDb, b1Event)
+  await seedFruit(readyDb, fruitId)
+  const conversation = crypto.randomUUID(), requestId = crypto.randomUUID(), question = '只投递这一条持久首问'
+  const now = new Date().toISOString()
+  await readyDb.from('lw_b1_desktop_chats').insertIfAbsent({
+    id: conversation, owner_id: LOCAL_OWNER, project_id: fixture.project, event_id: b1, concept_id: fruitId,
+    creation_kind: 'auto', status: 'ready', session_id: runtimeSession, receipt_session_id: runtimeSession,
+    source_session_id: 'development-source', prepared_session_id: null, creation_request_id: crypto.randomUUID(),
+    pending_request_id: requestId, pending_question: question, pending_question_hash: hash(question),
+    pending_run_id: null, pending_state: 'awaiting_model', model_confirmed_at: now, created_at: now, updated_at: now,
+  }, { onConflict: 'id' })
+  const ready = await startProbe(file)
+  assert.deepEqual(await ready.call('open_b1_teaching', {}, runtimeSession), {
+    mode: 'workspace', workspaceOrigin, canAsk: true, conversation,
+    capability: 'send_pending', reason: '原生模型已由你确认；现在只投递这一条待发首问。',
+    desktopState: { state: 'ready_to_send', requestId, question },
+  })
+  await ready.reject('prepare_b1_fruit_turn', { requestId: crypto.randomUUID(), ...scoped, question: '不能借机发送新问题' }, runtimeSession)
 })
 
 test('missing creation receipt remains locked across restart without rebuilding or saving the B1 question', async () => {
@@ -630,6 +669,8 @@ test('crashed creating state requires host check before unknown recovery, then s
     }
     const opened = await instance.call('open_b1_teaching', {}, boundSession)
     assert.equal(opened.canAsk, true)
+    assert.equal(opened.capability, 'confirm_model')
+    assert.match(opened.reason, /原生完成模型选择与确认/)
     const prepared = await instance.call('prepare_b1_fruit_turn', { requestId, ...scoped, question,
       conversation: began.conversation, confirmNativeModel: true }, boundSession)
     assert.ok(prepared.prompt)
@@ -1143,7 +1184,9 @@ test('shell renders the checked creation-unknown action and sends its explicit r
 test('shell passes the restart-ready original intent to the child and reuses its request id', async () => {
   const view = shell()
   const conversation = crypto.randomUUID(), requestId = crypto.randomUUID(), question = '确认未创建后的原首问'
-  await view.mount({ conversation, canAsk: true, desktopState: { state: 'unbound', requestId, question }, capabilities: {
+  const reason = '已确认宿主未创建。请再次点击发送，按原意图重新创建；不会自动重发。'
+  await view.mount({ conversation, canAsk: true, capability: 'create', reason,
+    desktopState: { state: 'unbound', requestId, question }, capabilities: {
     openLinks: {},
     experimental: {
       'qoder/message': { sessionReceipt: true, background: true, permissionModes: ['acceptEdits', 'auto'] },
@@ -1277,10 +1320,11 @@ function shell(appOrigin = 'null') {
   const sends = () => hostMessages.filter((message) => message.method === 'ui/message')
   const deliveries = (requestId) => childMessages.filter(({ data }) => data.type === 'lw.desktop.delivery' && data.requestId === requestId)
   const mount = async ({ message = true, serverTools = true, path = framePath, origin = workspaceOrigin, openError, conversation,
-    canAsk = true, readOnlyReason = '', desktopState, navigationSessionId, capabilities = {} } = {}) => {
+    canAsk = true, readOnlyReason = '', capability = 'send', reason = '当前桌面入口已就绪。', desktopState,
+    navigationSessionId, capabilities = {} } = {}) => {
     incoming({ method: 'ui/notifications/tool-result', params: { structuredContent: {
       mode: 'workspace', workspaceOrigin: origin, canAsk, ...(readOnlyReason ? { readOnlyReason } : {}),
-      ...(conversation ? { conversation } : {}), ...(desktopState ? { desktopState } : {}),
+      capability, reason, ...(conversation ? { conversation } : {}), ...(desktopState ? { desktopState } : {}),
       ...(navigationSessionId ? { navigationSessionId } : {}),
     } } })
     assert.equal(tools('open_workspace_frame').length, 0)
@@ -1297,6 +1341,27 @@ function shell(appOrigin = 'null') {
   return { mount, ask, iframe, load, childMessages, childSend, globalChildSend, transfers, attempts, channels,
     hostMessages, workspaceStatus, nodes, teardown: () => incoming({ method: 'ui/resource-teardown', id: 'teardown' }), tools, sends, deliveries, reply, flush, timers }
 }
+
+test('shell hello discloses unbound creation without a pending question or claimed model readiness', async () => {
+  const view = shell()
+  const reason = '可以开始创建专用会话；首问会先保存，待你在原生确认模型后再投递。'
+  await view.mount({ desktopState: { state: 'unbound' }, capability: 'create', reason, capabilities: {
+    openLinks: {},
+    experimental: {
+      'qoder/message': { sessionReceipt: true, background: true, permissionModes: ['acceptEdits', 'auto'] },
+      'qoder/chatOpen': { threadApp: true },
+    },
+  } })
+  view.load()
+  view.childSend({ type: 'lw.desktop.hello' })
+  assert.deepEqual(view.childMessages.map(({ data }) => ({ ...data })), [
+    { type: 'lw.desktop.ready', capability: 'create', state: 'unbound', reason },
+    { type: 'lw.desktop.state', state: 'unbound', message: reason },
+  ])
+  assert.equal(view.tools('begin_b1_desktop_creation').length, 0)
+  assert.equal(view.sends().length, 0)
+  assert.equal(view.workspaceStatus.hidden, true)
+})
 
 test('shell transfers only on iframe load and requires hello and asks over the port', async () => {
   const view = shell()
@@ -1566,19 +1631,29 @@ test('shell does not write a creation placeholder without safe host capabilities
   } })
   view.load()
   view.childSend({ type: 'lw.desktop.hello' })
+  const [unavailable] = view.childMessages
+  assert.equal(unavailable.data.type, 'lw.desktop.unavailable')
+  assert.equal(unavailable.data.capability, 'read_only')
+  assert.equal(unavailable.data.state, 'unbound')
+  assert.match(unavailable.data.reason, /不能创建专用会话/)
+  assert.equal(view.workspaceStatus.hidden, false)
   view.childSend(view.ask('missing-receipt'))
   assert.equal(view.tools('begin_b1_desktop_creation').length, 0)
   assert.equal(view.sends().length, 0)
-  assert.match(view.deliveries('missing-receipt')[0].data.message, /没有创建占位/)
+  assert.match(view.deliveries('missing-receipt')[0].data.message, /尚未就绪/)
 })
 
 test('shell resumes the persisted first question only after explicit native Hunger G confirmation', async () => {
   const view = shell()
   const requestId = crypto.randomUUID(), question = '后来本机连接器已经验过了，云端还差什么证据？'
   const conversation = crypto.randomUUID()
-  await view.mount({ conversation, desktopState: { state: 'awaiting_model', requestId, question } })
+  await view.mount({ conversation, capability: 'confirm_model',
+    reason: '专用会话已创建；请先在 Qoder 原生完成模型选择与确认，再回来投递已保存的首问。',
+    desktopState: { state: 'awaiting_model', requestId, question } })
   view.load()
   view.childSend({ type: 'lw.desktop.hello' })
+  assert.equal(view.childMessages[0].data.type, 'lw.desktop.ready')
+  assert.equal(view.childMessages[0].data.capability, 'confirm_model')
   const state = view.childMessages.find(({ data }) => data.type === 'lw.desktop.state')?.data
   assert.equal(state.state, 'awaiting_model')
   assert.equal(state.requestId, requestId)

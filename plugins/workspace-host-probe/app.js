@@ -26,6 +26,8 @@ let childReady = false
 let workspaceConversation
 let workspaceCanAsk = true
 let workspaceReadOnlyReason = ''
+let workspaceCapability = ''
+let workspaceReason = ''
 let hostCapabilities
 let workspaceDesktopState
 let workspacePendingQuestion
@@ -113,6 +115,8 @@ function applyToolResult(result) {
     workspaceConversation = data.conversation
     workspaceCanAsk = data.canAsk !== false
     workspaceReadOnlyReason = workspaceCanAsk ? '' : (typeof data.readOnlyReason === 'string' ? data.readOnlyReason.slice(0, 180) : '当前会话仅可阅读历史。')
+    workspaceCapability = typeof data.capability === 'string' ? data.capability.slice(0, 40) : ''
+    workspaceReason = typeof data.reason === 'string' ? data.reason.slice(0, 180) : ''
     workspaceDesktopState = data.desktopState && typeof data.desktopState.state === 'string'
       ? data.desktopState.state.slice(0, 40) : undefined
     workspacePendingRequestId = uuidPattern.test(data.desktopState?.requestId ?? '') ? data.desktopState.requestId : undefined
@@ -207,21 +211,29 @@ function postToWorkspace(port, data) {
 async function receiveWorkspace(port, data) {
   if (data?.type === 'lw.desktop.hello') {
     clearTimeout(frameTimer)
-    childReady = ready && workspaceCanAsk
-    tellWorkspace(childReady ? '' : workspaceReadOnlyReason || '此视图未声明宿主投递能力，不能发送桌面问答。')
-    postToWorkspace(port, childReady ? { type: 'lw.desktop.ready' } : {
-      type: 'lw.desktop.unavailable', message: workspaceReadOnlyReason || '此视图未声明宿主投递能力，不能发送桌面问答。',
-    })
-    if (childReady && ['awaiting_model', 'ready_to_send', 'unbound'].includes(workspaceDesktopState)
-      && workspacePendingRequestId && workspacePendingQuestion) {
+    const desktopState = workspaceDesktopState || ''
+    const creationBlocked = desktopState === 'unbound' && !canCreateB1Session()
+    const unavailableReason = !ready ? '此视图未声明宿主投递能力，不能发送桌面问答。'
+      : !workspaceCanAsk ? workspaceReadOnlyReason || '当前会话仅可阅读历史。'
+        : creationBlocked ? '宿主未声明安全创建回执、后台保留、原生询问和准确跳转能力；不能创建专用会话，也不会发送 B1 问题。'
+          : ''
+    childReady = ready && workspaceCanAsk && !creationBlocked
+    const capability = childReady ? workspaceCapability || (desktopState === 'unbound' ? 'create' : 'send') : 'read_only'
+    const reason = childReady ? workspaceReason || '当前桌面入口已就绪。' : unavailableReason
+    const pending = workspacePendingRequestId && workspacePendingQuestion
+      ? { requestId: workspacePendingRequestId, question: workspacePendingQuestion } : {}
+    tellWorkspace(childReady ? '' : unavailableReason)
+    postToWorkspace(port, childReady
+      ? { type: 'lw.desktop.ready', capability, state: desktopState, reason, ...pending }
+      : { type: 'lw.desktop.unavailable', capability, state: desktopState, reason, message: unavailableReason })
+    if (childReady && ['awaiting_model', 'ready_to_send', 'unbound'].includes(desktopState)) {
       postToWorkspace(port, {
-        type: 'lw.desktop.state', state: workspaceDesktopState, requestId: workspacePendingRequestId,
-        question: workspacePendingQuestion,
-        message: workspaceDesktopState === 'awaiting_model'
-          ? '专用会话已创建。请先在 Qoder 原生选择 Hunger G，再回来投递这一条首问。'
-          : workspaceDesktopState === 'unbound'
-            ? '已确认宿主未创建。请再次点击发送，按原意图重新创建；不会自动重发。'
-            : '原生模型已由你确认；现在只投递这一条待发首问。',
+        type: 'lw.desktop.state', state: desktopState, ...pending,
+        message: workspaceReason || (desktopState === 'awaiting_model'
+          ? '专用会话已创建。请先在 Qoder 原生完成模型选择与确认，再回来投递这一条首问。'
+          : desktopState === 'unbound'
+            ? '可以开始创建专用会话；首问会先保存，不会自动重发。'
+            : '现在只投递这一条待发首问。'),
       })
     }
   } else if (data?.type === 'lw.desktop.inspect') {

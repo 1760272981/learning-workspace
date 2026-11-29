@@ -9,6 +9,10 @@ interface NodeDetailProps {
   concept: Concept | null
   markStatus: MarkStatus | undefined
   sourceEvent?: ProjectEvent
+  sourceLoading: boolean
+  sourceLoaded: boolean
+  sourceError: string | null
+  connectorEvent?: ProjectEvent
   chatEnabled: boolean
   onClose: () => void
   onMark: (id: string, status: MarkStatus) => Promise<boolean>
@@ -25,8 +29,8 @@ const kindColor = {
 
 const item = { hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }
 
-export function NodeDetail({ concept, markStatus, sourceEvent, chatEnabled, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
-  const [askOpen, setAskOpen] = useState(false)
+export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, sourceLoaded, sourceError, connectorEvent, chatEnabled, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
+  const [askOpen, setAskOpen] = useState(() => new URLSearchParams(window.location.search).get('ask') === '1')
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [verifyText, setVerifyText] = useState('')
   const [pending, setPending] = useState<string | null>(null)
@@ -43,6 +47,21 @@ export function NodeDetail({ concept, markStatus, sourceEvent, chatEnabled, onCl
   const latest = (sourceEvent && [...concept.applications].reverse().find((app) => app.output_ref === `event:${sourceEvent.id}`)) ?? concept.applications[concept.applications.length - 1]
   const summary = b1Event ? '先看回执是从哪条路拿到的，再看你要交付的那条路有没有自己的提交和读回证据。' : latest?.judging
   const verifications = concept.verifications || []
+  const sourceCount = latest?.sources.length ?? 0
+  const validSourceCount = latest?.sources.filter((source) => isHttpUrl(source.url)).length ?? 0
+  const initialSourceLoading = sourceLoading && !sourceLoaded && !sourceEvent
+  const sourceStatus = sourceEvent ? `来源状态：已关联可读项目记录“${sourceEvent.task_title}”${sourceCount ? `，另有 ${sourceCount} 条应用资料` : ''}。`
+    : initialSourceLoading ? '来源状态：正在核对项目记录关联…'
+      : sourceError ? `来源状态：项目记录读取失败（${sourceError}）${sourceCount ? '；应用资料仍可查看' : ''}。`
+        : validSourceCount ? `来源状态：有 ${validSourceCount} 条可点击应用资料；未关联可读项目记录。`
+          : sourceCount ? `来源状态：有 ${sourceCount} 条应用资料，但链接无效，仅保留文本；未关联可读项目记录。`
+            : '来源状态：暂无可打开资料。'
+  const askBlockReason = !sourceEvent && initialSourceLoading ? '正在核对项目记录关联，加载完成后才能判断能否发问。'
+    : sourceError && !sourceEvent ? `项目记录读取失败：${sourceError}${sourceCount ? '；应用资料仍可查看' : ''}`
+      : !sourceEvent ? `这颗果子还没关联可读的项目记录，暂不能提问${sourceCount ? '；应用资料仍可查看' : '；当前也没有可打开的应用资料'}。`
+        : !chatEnabled ? '网页版还不能从这里向本机 Qoder 发问；项目记录和应用资料仍可阅读。'
+          : null
+  const hasSourceContent = Boolean(sourceEvent || sourceCount)
 
   const submitVerify = async () => {
     const t = verifyText.trim()
@@ -80,23 +99,29 @@ export function NodeDetail({ concept, markStatus, sourceEvent, chatEnabled, onCl
 
       <motion.section variants={item} className="space-y-3 rounded-2xl border border-leaf-100 bg-white/80 p-3 sm:p-4" aria-label="果子概览">
         <p className="text-sm leading-relaxed text-ink">{summary || '这颗果子还没有记录判断说明。'}</p>
+        <p className="text-xs leading-relaxed text-leaf-700" role="status">{sourceStatus}</p>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <button type="button" aria-expanded={askOpen} onClick={() => { setAskOpen((value) => !value); setSourcesOpen(false) }}
-            className="rounded-full bg-leaf-700 px-3 py-1.5 font-semibold text-white hover:bg-leaf-800">问 Qoder</button>
-          <button type="button" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen((value) => !value)}
-            className="rounded-full border border-leaf-200 bg-white px-3 py-1.5 font-semibold text-leaf-800 hover:bg-leaf-50">查看来源</button>
+          {askBlockReason ? (
+            <span role="status" className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600">暂时不能提问</span>
+          ) : (
+            <button type="button" aria-expanded={askOpen} onClick={() => { setAskOpen((value) => !value); setSourcesOpen(false) }}
+              className="rounded-full border border-leaf-300 bg-white px-3 py-1.5 font-semibold text-leaf-800 hover:bg-leaf-50">{askOpen ? '收起问答' : '查看问答'}</button>
+          )}
+          {hasSourceContent && <button type="button" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen((value) => !value)}
+            className="rounded-full border border-leaf-200 bg-white px-3 py-1.5 font-semibold text-leaf-800 hover:bg-leaf-50">查看来源</button>}
         </div>
-        {askOpen && (
-          sourceEvent && chatEnabled
-            ? <EventChat key={`${concept.id}:${sourceEvent.id}`} eventId={sourceEvent.id} conceptId={concept.id} desktopFruit={Boolean(b1Event && concept.title === b1FruitTitle)} />
-            : <p role="status" className="text-sm text-leaf-800">{chatEnabled ? '这颗果子还没关联可读的项目记录，暂不能提问。' : '网页版还不能从这里向本机 Qoder 发问。'}</p>
+        {askBlockReason && <p role="status" className="text-sm leading-relaxed text-leaf-800">{askBlockReason}</p>}
+        {!askBlockReason && sourceEvent && (
+          <EventChat key={`${concept.id}:${sourceEvent.id}`} eventId={sourceEvent.id} conceptId={concept.id}
+            desktopFruit={Boolean(b1Event && concept.title === b1FruitTitle)} open={askOpen} onOpenChange={setAskOpen}
+            connectorAvailable={Boolean(connectorEvent)} />
         )}
-        {sourcesOpen && (
-          b1Event ? <B1FruitSources event={b1Event} /> : (
+        {sourcesOpen && hasSourceContent && (
+          b1Event ? <B1FruitSources event={b1Event} connectorEvent={connectorEvent} /> : (
             <div className="text-sm text-leaf-800">
               {sourceEvent && <a href={`?event=${encodeURIComponent(sourceEvent.id)}`} className="underline underline-offset-2">{sourceEvent.task_title}</a>}
               {latest?.sources.length ? <ul className="mt-1 space-y-1">{latest.sources.map((item, i) => (
-                <li key={i}>{isHttpUrl(item.url) ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{item.title}</a> : item.title}</li>
+                <li key={i}>{isHttpUrl(item.url) ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{item.title}</a> : <span>{item.title}（链接无效，仅保留文本）</span>}</li>
               ))}</ul> : !sourceEvent && <p>还没有可打开的来源。</p>}
             </div>
           )

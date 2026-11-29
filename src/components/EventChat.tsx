@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { CloudError, askQuestion, bindProjectAgent, fetchAgentModels, fetchChat, retryQuestion, type AgentModel, type ChatThread } from '../api'
 import { B1CitationText, B1_DESKTOP_PROVIDER, B1_EVENT_ID } from './B1Evidence'
+import { getChatStatus } from './chat-status'
 
 const failures: Record<string, string> = {
   agent_unavailable: '本机 Agent 无法启动，请检查配置。',
@@ -27,9 +28,22 @@ if (desktopTicket && window.parent !== window) {
   })
 }
 
-export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventId: string; conceptId?: string; desktopFruit?: boolean }) {
+export function EventChat({ eventId, conceptId, desktopFruit = false, open: controlledOpen, onOpenChange, connectorAvailable = false }: {
+  eventId: string
+  conceptId?: string
+  desktopFruit?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  connectorAvailable?: boolean
+}) {
   const fieldId = useId()
-  const [open, setOpen] = useState(() => Boolean(conceptId) || new URLSearchParams(window.location.search).get('ask') === '1')
+  const [internalOpen, setInternalOpen] = useState(() => new URLSearchParams(window.location.search).get('ask') === '1')
+  const open = controlledOpen ?? internalOpen
+  const setOpen = (value: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(value)
+    onOpenChange?.(value)
+  }
+  const toggleOpen = () => setOpen(!open)
   const [thread, setThread] = useState<ChatThread | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [draft, setDraft] = useState('')
@@ -41,6 +55,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
   const [configuring, setConfiguring] = useState(false)
   const desktop = Boolean(desktopTicket && desktopFruit && conceptId && eventId === B1_EVENT_ID)
   const [hostReady, setHostReady] = useState(false)
+  const [hostCapability, setHostCapability] = useState('')
   const [hostStatus, setHostStatus] = useState('正在连接 Qoder 桌面…')
   const [desktopFlow, setDesktopFlow] = useState('')
   const [pendingRequestId, setPendingRequestId] = useState('')
@@ -77,9 +92,17 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
       const data = event.data
       if (data?.type === 'lw.desktop.ready' || data?.type === 'lw.desktop.unavailable') {
         window.clearTimeout(connectionTimer)
+        const state = typeof data.state === 'string' ? data.state.slice(0, 40) : ''
+        const requestId = typeof data.requestId === 'string' && data.requestId.length <= 128 ? data.requestId : ''
+        const question = typeof data.question === 'string' && data.question.length <= 2000 ? data.question : ''
         setHostReady(data.type === 'lw.desktop.ready')
-        setHostStatus(data.type === 'lw.desktop.ready' ? '已连接当前 Qoder 桌面会话。'
+        setHostCapability(typeof data.capability === 'string' ? data.capability.slice(0, 40) : data.type === 'lw.desktop.ready' ? '' : 'read_only')
+        setHostStatus(data.type === 'lw.desktop.ready'
+          ? typeof data.reason === 'string' && data.reason ? data.reason.slice(0, 180) : '当前桌面入口已就绪。'
           : typeof data.message === 'string' && data.message ? data.message.slice(0, 180) : unavailable)
+        if (state) setDesktopFlow(state)
+        if (requestId) setPendingRequestId(requestId)
+        if (question) setDraft(question)
         return
       }
       if (data?.type === 'lw.desktop.state') {
@@ -90,7 +113,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
         setPendingRequestId(requestId)
         if (question) setDraft(question)
         setSending(false)
-        setUnknownDelivery(false)
+        if (typeof data.capability === 'string') setHostCapability(data.capability.slice(0, 40))
         setHostStatus(typeof data.message === 'string' && data.message ? data.message.slice(0, 180) : '请核对专用会话状态。')
         void refresh()
         return
@@ -126,6 +149,9 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
       portRef.current?.removeEventListener('message', receive)
       portRef.current = port
       setHostReady(false)
+      setHostCapability('')
+      setDesktopFlow('')
+      setPendingRequestId('')
       port.addEventListener('message', receive)
       port.postMessage({ type: 'lw.desktop.hello' })
     }
@@ -146,9 +172,9 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     message.role === 'user' && !message.answered && message.provider === B1_DESKTOP_PROVIDER
     && message.state !== 'abandoned' && message.delivery_state !== 'abandoned')
   useEffect(() => {
-    if (open) void refresh()
+    if (open || conceptId) void refresh()
     return () => { seqRef.current += 1 }
-  }, [open, refresh])
+  }, [open, conceptId, refresh])
 
   useEffect(() => {
     if (!open || (!busy && !waitingForDesktopReply)) return
@@ -167,8 +193,8 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     }
   }, [eventId])
   useEffect(() => {
-    if (open && provider && !desktop) void loadModels()
-  }, [open, provider, desktop, loadModels])
+    if ((open || conceptId) && provider && !desktop) void loadModels()
+  }, [open, conceptId, provider, desktop, loadModels])
   const saveBinding = async (key: string, model: string | null) => {
     setConfiguring(true)
     setSendError(null)
@@ -176,9 +202,11 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     catch (error) { setSendError(error instanceof Error ? error.message : '保存绑定失败') }
     finally { setConfiguring(false) }
   }
-  const canSend = !sending && (desktop ? hostReady && !waitingForDesktopReply && !unknownDelivery && Boolean(thread)
-    && desktopFlow !== 'creating' && desktopFlow !== 'created'
-    : Boolean(selectedModel && models?.some((model) => model.id === selectedModel)) && !busy && !configuring)
+  const chatStatus = getChatStatus({
+    desktop, hostReady, hostCapability, hostStatus, thread, readError, models, connectionError,
+    sending, configuring, busy, waitingForDesktopReply, unknownDelivery, desktopFlow, pendingRequestId,
+  })
+  const canSend = chatStatus.canSend
   const sendToDesktop = (question: string, options: { requestId?: string; confirmNativeModel?: boolean } = {}) => {
     const port = portRef.current
     if (!conceptId || !port || delivery.current) return
@@ -194,7 +222,9 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
     setSending(true)
     setSendError(null)
     setHostStatus(options.confirmNativeModel ? '已记录你的原生模型确认，正在投递这一条首问…'
-      : options.requestId && desktopFlow === 'unbound' ? '正在按原意图重新创建专用会话；不会自动重发。'
+      : desktopFlow === 'unbound' ? options.requestId
+        ? '正在按原意图重新创建专用会话；不会自动重发。'
+        : '正在创建专用会话并保存首问；尚未投递。'
         : '正在把当前问题交给 Qoder 桌面…')
     port.postMessage({ type: 'lw.desktop.ask', requestId: id, eventId, conceptId, question,
       ...(options.confirmNativeModel ? { confirmNativeModel: true } : {}) })
@@ -233,22 +263,24 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
 
   return (
     <section className="mt-3 rounded-xl border border-leaf-200 bg-white/80" aria-label="项目问答">
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+      <button type="button" onClick={toggleOpen} aria-expanded={open}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-semibold text-leaf-800">
         <span>{conceptId ? '这颗果子的问答' : '还有疑问？问 Qoder'}</span>
-        <span className="text-xs font-normal text-leaf-700">{open ? '收起' : '展开'}</span>
+        <span className="text-xs font-normal text-leaf-700">{open ? '收起' : conceptId ? '查看状态' : '展开'}</span>
       </button>
+      {!open && conceptId && (
+        <div className="px-3 pb-3 text-xs leading-relaxed">
+          <p role="status" className={chatStatus.tone === 'blocked' ? 'text-slate-700' : chatStatus.tone === 'ready' ? 'text-leaf-800' : 'text-leaf-700'}>{chatStatus.text}</p>
+          {messages.length > 0 && <p className="mt-1 text-leaf-700">已有问答历史可阅读；历史存在不代表当前可以发新问题。</p>}
+          {readError && <button type="button" onClick={() => void refresh()} className="mt-1 text-leaf-800 underline underline-offset-2">刷新记录</button>}
+        </div>
+      )}
       {open && (
         <div className="px-3 pb-3">
           {thread ? (
             <>
-            <p className="mb-2 text-xs leading-relaxed text-leaf-800" role="status">
-              {desktop ? (hostReady && isFollowup && !sending && !waitingForDesktopReply && !unknownDelivery && !sendError
-                ? '回答已写回，可以接着问。' : hostStatus)
-                : connectionError ? '现在还不能发问：Qoder 问答接入未就绪。' : !provider ? '还没连接问答 Agent，请先在问答设置里绑定。'
-                  : !selectedModel ? '还不能发问，请先在问答设置里选择模型。'
-                    : canSend || busy || sending ? '已连接 Qoder 问答。' : '正在检查问答接入…'}
-            </p>
+            <p className="mb-2 text-xs leading-relaxed text-leaf-800" role="status">{chatStatus.text}</p>
+            {messages.length > 0 && <p className="mb-2 text-xs leading-relaxed text-leaf-700">已保存历史保留当时表述；当前能否发新问题以上方状态和项目记录为准。</p>}
             {desktop ? <details className="rounded-xl bg-leaf-50 px-3 py-2 text-xs leading-relaxed text-leaf-800">
               <summary className="cursor-pointer font-semibold">问答设置</summary>
               <p>沿用当前 Qoder 桌面会话的登录、模型和授权。发送只会交给 Qoder 当前问题及相关果子、证据和问答；回答不是新的验证。</p>
@@ -309,7 +341,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
                         <span className="block text-xs font-semibold text-leaf-700">{reply.source || 'MCP 手动写回（来源未验证）'}{reply.model ? ` · ${reply.model}` : ''}</span>
                         {reply.requested_model && reply.requested_model !== reply.model && <p className="text-xs text-leaf-700">选择：{reply.requested_model}；上方为 SDK 实际返回的模型标识。</p>}
                         <p className="mt-0.5 whitespace-pre-wrap break-words">{eventId === B1_EVENT_ID && reply.provider === B1_DESKTOP_PROVIDER
-                          ? <B1CitationText text={reply.text} fromFruit={Boolean(conceptId)} /> : reply.text}</p>
+                          ? <B1CitationText text={reply.text} fromFruit={Boolean(conceptId)} connectorAvailable={connectorAvailable} /> : reply.text}</p>
                       </div>
                     ) : abandoned ? null : (
                       <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-leaf-700" role="status">
@@ -343,9 +375,10 @@ export function EventChat({ eventId, conceptId, desktopFruit = false }: { eventI
                 }} className="text-xs text-leaf-700 underline underline-offset-2">收起问答，回看证据</button>
                 <button type="submit" disabled={!canSend || !draft.trim()}
                   className="rounded-full bg-leaf-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-leaf-700 disabled:opacity-40">
-                  {sending ? '正在发送…' : busy ? 'Agent 回答中…' : desktopFlow === 'awaiting_model' ? '已选 Hunger G，投递首问'
+                  {sending ? '正在发送…' : busy ? 'Agent 回答中…' : desktopFlow === 'awaiting_model' ? '确认原生模型后投递首问'
                     : desktopFlow === 'ready_to_send' ? '投递待发首问'
-                      : desktopFlow === 'unbound' && pendingRequestId ? '重新创建专用会话' : isFollowup ? '发送追问' : '发送提问'}
+                      : desktopFlow === 'unbound' ? pendingRequestId ? '重新创建专用会话' : '创建专用会话'
+                        : isFollowup ? '发送追问' : '发送提问'}
                 </button>
               </div>
             </form>
