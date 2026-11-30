@@ -1,10 +1,9 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type MouseEventHandler, type ReactNode } from 'react'
 import type { ProjectEvent } from '../types'
 import { B1_EVENT_ID } from './b1-identity'
 
 export { B1_EVENT_ID, isB1Event as isB1 } from './b1-identity'
 
-export const b1FruitTitle = '一条成功回执，只证明它实际走过的那条路'
 export const b1FruitDisplayTitle = '为什么我保存成功，队友却看不到？'
 export const B1_DESKTOP_PROVIDER = 'qoder-desktop'
 export const B1_CONNECTOR_EVENT_ID = '0b598bd4-d672-89e2-b69d-766d34d78c41'
@@ -193,7 +192,7 @@ export function B1NextChecks({ connectorEvent, onOpenFruit }: { connectorEvent?:
           <p className="mt-1">当时只有模拟请求。下一步：在目标云环境真实提交，再从同一云端按回执 ID 核对内容；本机回执不算。</p>
         </article>
       </div>
-      {onOpenFruit && <button type="button" onClick={onOpenFruit} className="text-sm font-medium text-leaf-800 underline underline-offset-2">打开果子：{b1FruitTitle}</button>}
+      {onOpenFruit && <button type="button" onClick={onOpenFruit} className="text-sm font-medium text-leaf-800 underline underline-offset-2">打开果子：{b1FruitDisplayTitle}</button>}
       <details className="rounded-xl border border-leaf-200 bg-white/70 px-3 py-2">
         <summary className="cursor-pointer text-xs font-semibold text-leaf-800">引用对照与 Repo Wiki</summary>
         <div className="mt-2"><B1WikiLinks /></div>
@@ -203,9 +202,11 @@ export function B1NextChecks({ connectorEvent, onOpenFruit }: { connectorEvent?:
   )
 }
 
-export function B1FruitSources({ event, connectorEvent }: { event: ProjectEvent; connectorEvent?: ProjectEvent }) {
+export function B1FruitSources({ event, connectorEvent, onOpenSource }: {
+  event: ProjectEvent; connectorEvent?: ProjectEvent; onOpenSource: MouseEventHandler<HTMLElement>
+}) {
   return (
-    <section className="space-y-2 rounded-xl border border-leaf-200 bg-white/80 p-3 text-xs leading-relaxed text-ink">
+    <section onClick={onOpenSource} className="space-y-2 rounded-xl border border-leaf-200 bg-white/80 p-3 text-xs leading-relaxed text-ink">
       <p><strong>本次运行证据：</strong>来自项目记录 <a href={`?event=${encodeURIComponent(event.id)}`} className="text-leaf-800 underline underline-offset-2">{event.task_title}</a>（记录版本 {event.source_revision?.ref}）。点击回看测试结果和未验证项。</p>
       <p><strong>脚本提交：</strong>2026-11-26 的历史留存记录，不是独立原始回执文件。<a href={`?event=${encodeURIComponent(event.id)}#b1-citation-b1-submit`} className="text-leaf-800 underline underline-offset-2">查看出处与原始提交载荷</a></p>
       <div><strong>Qoder 连接器后续记录：</strong><ConnectorRecordDetails event={connectorEvent} /></div>

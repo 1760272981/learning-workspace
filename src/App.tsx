@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef, type MouseEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { KnowledgeTree } from './components/KnowledgeTree'
 import { NodeDetail } from './components/NodeDetail'
@@ -6,7 +6,8 @@ import { AddKnowledgeModal } from './components/AddKnowledgeModal'
 import { LandingPage } from './components/LandingPage'
 import { TokenPanel } from './components/TokenPanel'
 import { ProjectUpdates } from './components/ProjectUpdates'
-import { isConnectorEvidence } from './components/B1Evidence'
+import { b1FruitDisplayTitle, isConnectorEvidence } from './components/B1Evidence'
+import { isB1Concept, isB1Event } from './components/b1-identity'
 import { ToastStack, type ToastItem } from './components/Toast'
 import { useKnowledgeStore } from './hooks/useKnowledgeStore'
 import { useProjectUpdates } from './hooks/useProjectUpdates'
@@ -48,6 +49,9 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [view, setView] = useState<View>('updates')
+  const [sourceOrigin, setSourceOrigin] = useState<HTMLAnchorElement | null>(null)
+  const returnFocus = useRef<HTMLAnchorElement | null>(null)
+  const showUpdates = view === 'updates' || sourceOrigin !== null
   const updates = useProjectUpdates(user, mode)
   const [query, setQuery] = useState('')
   const [branchFilter, setBranchFilter] = useState('all')
@@ -75,14 +79,15 @@ export default function App() {
       if (statusFilter === 'understood' && st !== 'understood') return false
       if (statusFilter === 'skipped' && st !== 'skipped') return false
       if (statusFilter === 'unmarked' && st) return false
-      if (q && !(`${c.title} ${c.branch} ${latestText(c)}`.toLowerCase().includes(q))) return false
+      const displayTitle = isB1Concept(c, projectId) ? b1FruitDisplayTitle : c.title
+      if (q && !(`${displayTitle} ${c.title} ${c.branch} ${latestText(c)}`.toLowerCase().includes(q))) return false
       return true
     })
     if (sort === 'newest') list = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at))
     else if (sort === 'branch') list = [...list].sort((a, b) => a.branch.localeCompare(b.branch, 'zh') || a.created_at.localeCompare(b.created_at))
     else if (sort === 'title') list = [...list].sort((a, b) => a.title.localeCompare(b.title, 'zh'))
     return list
-  }, [concepts, marks, query, branchFilter, statusFilter, sort])
+  }, [concepts, projectId, marks, query, branchFilter, statusFilter, sort])
 
   const stats = useMemo(() => {
     const understood = filtered.filter((c) => marks[c.id] === 'understood').length
@@ -134,7 +139,7 @@ export default function App() {
   }, [user?.id])
 
   useEffect(() => {
-    if (!activeId || view !== 'tree') return
+    if (!activeId || showUpdates) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -142,7 +147,7 @@ export default function App() {
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [activeId, view])
+  }, [activeId, showUpdates])
 
   const clearLinkedEvent = () => {
     const url = new URL(window.location.href)
@@ -151,7 +156,41 @@ export default function App() {
     window.history.replaceState(null, '', url)
   }
 
+  useEffect(() => {
+    const onPopState = () => {
+      if (sourceOrigin) {
+        if (readLinkedEvent()) return
+        returnFocus.current = sourceOrigin
+        setSourceOrigin(null)
+      } else if (readLinkedEvent()) {
+        setActiveId(null)
+        setView('updates')
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [sourceOrigin])
+
+  useEffect(() => {
+    if (showUpdates || !returnFocus.current) return
+    returnFocus.current.focus({ preventScroll: true })
+    returnFocus.current = null
+  }, [showUpdates])
+
+  const openFruitSource = (event: MouseEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="?event="]') : null
+    if (!link || link.target) return
+    event.preventDefault()
+    window.history.pushState(null, '', link.href)
+    setSourceOrigin(link)
+  }
+
   const selectView = (next: View) => {
+    if (sourceOrigin) {
+      if (next === 'tree') window.history.back()
+      return
+    }
     if (next === 'tree') clearLinkedEvent()
     setView(next)
     if (next === 'updates') setActiveId(null)
@@ -173,14 +212,19 @@ export default function App() {
 
   const selectCls = 'text-sm rounded-full border border-leaf-200 bg-white/80 px-3 py-1.5 text-ink focus:outline-none focus:border-leaf-500 cursor-pointer'
 
-  const sourceEvent = activeConcept && [...activeConcept.applications].reverse().map((application) =>
-    updates.events.find((event) => event.project_id === projectId && application.output_ref === `event:${event.id}`)
-  ).find(Boolean)
+  const sourceEvent = activeConcept && (isB1Concept(activeConcept, projectId)
+    ? updates.events.find(isB1Event)
+    : [...activeConcept.applications].reverse().map((application) =>
+      updates.events.find((event) => event.project_id === projectId && application.output_ref === `event:${event.id}`)
+    ).find(Boolean))
   const connectorEvent = updates.events.find((event) => event.project_id === projectId && isConnectorEvidence(event))
+  const modalFruitOpen = !showUpdates && !isDesktop && Boolean(activeConcept)
   const detail = activeConcept && (
     <NodeDetail
       key={activeConcept.id}
       concept={activeConcept}
+      projectId={projectId}
+      onOpenSource={openFruitSource}
       markStatus={marks[activeConcept.id]}
       sourceEvent={sourceEvent || undefined}
       sourceLoading={updates.loading}
@@ -230,7 +274,7 @@ export default function App() {
   return (
     <div className="h-screen flex flex-col garden-bg text-ink">
       {/* 顶栏 */}
-      <header className="relative shrink-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-cream/80 backdrop-blur border-b border-leaf-100">
+      <header inert={modalFruitOpen} className="relative shrink-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-cream/80 backdrop-blur border-b border-leaf-100">
         <div className="flex items-center gap-3 min-w-0">
           <span className="shrink-0 w-9 h-9 rounded-2xl bg-gradient-to-br from-leaf-400 to-leaf-600 flex items-center justify-center shadow-card">
             <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -244,7 +288,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {projectIds.length > 0 && (
-            <select value={projectId} onChange={(e) => { setProjectId(e.target.value); setActiveId(null) }} aria-label="切换项目" className={`${selectCls} hidden sm:block max-w-[160px]`}>
+            <select value={projectId} disabled={Boolean(sourceOrigin)} onChange={(e) => { setProjectId(e.target.value); setActiveId(null) }} aria-label="切换项目" className={`${selectCls} hidden sm:block max-w-[160px]`}>
               {projectIds.map((id) => <option key={id} value={id}>{projectLabel(id)}</option>)}
             </select>
           )}
@@ -267,15 +311,15 @@ export default function App() {
       </header>
 
       {/* 工具栏：视图切换 / 搜索 / 筛选 / 排序 / 统计 */}
-      <div className="shrink-0 z-20 px-4 sm:px-6 py-2.5 bg-cream/55 backdrop-blur border-b border-leaf-100 flex flex-wrap items-center gap-2">
+      <div inert={modalFruitOpen} className="shrink-0 z-20 px-4 sm:px-6 py-2.5 bg-cream/55 backdrop-blur border-b border-leaf-100 flex flex-wrap items-center gap-2">
         <div className="flex rounded-full border border-leaf-200 bg-white/80 p-0.5" role="tablist" aria-label="视图切换">
-          <button role="tab" aria-selected={view === 'updates'} onClick={() => selectView('updates')}
-            className={`px-3 py-1 text-xs rounded-full font-semibold ${view === 'updates' ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>项目更新</button>
-          <button role="tab" aria-selected={view === 'tree'} onClick={() => selectView('tree')}
-            className={`px-3 py-1 text-xs rounded-full font-semibold ${view === 'tree' ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>知识树</button>
+          <button role="tab" aria-selected={showUpdates} onClick={() => selectView('updates')}
+            className={`px-3 py-1 text-xs rounded-full font-semibold ${showUpdates ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>项目更新</button>
+          <button role="tab" aria-selected={!showUpdates} onClick={() => selectView('tree')}
+            className={`px-3 py-1 text-xs rounded-full font-semibold ${!showUpdates ? 'bg-leaf-600 text-white' : 'text-leaf-700 hover:bg-leaf-50'}`}>知识树</button>
         </div>
         {view === 'tree' && (
-          <details className="min-w-0 text-xs text-leaf-800 open:w-full">
+          <details hidden={showUpdates} className="min-w-0 text-xs text-leaf-800 open:w-full">
             <summary className="w-fit cursor-pointer rounded-full border border-leaf-200 bg-white/80 px-3 py-1 font-semibold">搜索与筛选{filtersActive ? ' · 已启用' : ''}</summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[160px] max-w-xs">
@@ -321,15 +365,29 @@ export default function App() {
 
       {/* 主区域 */}
       <div className="flex-1 min-h-0 flex relative">
-        {view === 'updates' ? (
-          <div className="flex-1 min-w-0">
+        {showUpdates && (
+          <div className="flex-1 min-w-0" onClick={sourceOrigin ? (event) => {
+            if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#b1-citation-"]') : null
+            if (!link) return
+            event.preventDefault()
+            // Keep the source and its citation anchors in one history entry for the return to the fruit.
+            const oldURL = window.location.href
+            window.history.replaceState(null, '', link.href)
+            window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: link.href }))
+          } : undefined}>
             <ProjectUpdates
               events={updates.events}
               initialEventId={readLinkedEvent()}
-              onBackFromEvent={clearLinkedEvent}
+              onBackFromEvent={sourceOrigin ? () => window.history.back() : clearLinkedEvent}
+              returnToFruit={Boolean(sourceOrigin)}
               projects={store.projects}
               chatEnabled={mode === 'local'}
               onOpenConcept={(project, id) => {
+                if (sourceOrigin && project === projectId && id === activeId) {
+                  window.history.back()
+                  return
+                }
                 setProjectId(project)
                 clearFilters()
                 selectView('tree')
@@ -346,8 +404,10 @@ export default function App() {
               }}
             />
           </div>
-        ) : (<>
-        <div className="flex-1 min-w-0 relative">
+        )}
+        {view === 'tree' && (
+        <div className={showUpdates ? 'hidden' : 'flex flex-1 min-w-0'}>
+        <div inert={modalFruitOpen} className="flex-1 min-w-0 relative">
           {loading ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-leaf-700/70">
               <span className="w-10 h-10 rounded-full border-4 border-leaf-200 border-t-leaf-600 animate-spin" />
@@ -425,7 +485,7 @@ export default function App() {
             </>
           )}
         </AnimatePresence>
-        </>)}
+        </div>)}
       </div>
 
       <AnimatePresence>

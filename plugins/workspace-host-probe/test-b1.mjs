@@ -22,7 +22,7 @@ const appScript = await readFile(new URL('./app.js', import.meta.url), 'utf8')
 const b1 = 'c71fc2a8-70bb-8a74-b447-7d4429121f72'
 const connectorId = '0b598bd4-d672-89e2-b69d-766d34d78c41'
 const otherEventId = '11111111-1111-4111-8111-111111111111'
-const fruitId = '22222222-2222-4222-8222-222222222222'
+const fruitId = '388d45aa-f469-8748-aa82-7d57af3b41c1'
 const alternateFruitId = '33333333-3333-4333-8333-333333333333'
 const scoped = { eventId: b1, conceptId: fruitId }
 const title = '一条成功回执，只证明它实际走过的那条路'
@@ -244,21 +244,32 @@ test('HTTP transport does not admit browser-origin calls', async () => {
   await response.body.cancel()
 })
 
-test('prepare rejects invalid input and mismatched event, concept owner, project, title or application', async () => {
-  const wrong = ['44444444-4444-4444-8444-444444444441', '44444444-4444-4444-8444-444444444442',
-    '44444444-4444-4444-8444-444444444443', '44444444-4444-4444-8444-444444444444']
-  await seedFruit(db, wrong[0], { owner: 'other-owner' })
-  await seedFruit(db, wrong[1], { project: 'other-project' })
-  await seedFruit(db, wrong[2], { fruitTitle: `${title} ` })
-  await seedFruit(db, wrong[3], { ref: `event:${otherEventId}` })
-  for (const conceptId of wrong) await probe.reject('prepare_b1_fruit_turn', { ...scoped, conceptId, question: '果子的问题' }, runtimeSession)
+test('prepare rejects invalid input, other fruit IDs and a canonical fruit with the wrong owner, project or application', async () => {
+  const args = { ...scoped, question: '果子的问题' }
+  const reject = (params) => probe.reject('prepare_b1_fruit_turn', params, runtimeSession)
+  const otherFruit = '44444444-4444-4444-8444-444444444444'
+  await seedFruit(db, otherFruit, { ref: `event:${otherEventId}` })
+  await reject({ ...args, conceptId: otherFruit })
+  await reject({ ...args, conceptId: alternateFruitId })
+  for (const [table, where, column, wrong, original] of [
+    ['lw_concepts', 'id', 'owner_id', 'other-owner', LOCAL_OWNER],
+    ['lw_concepts', 'id', 'project_id', 'other-project', b1Event.project_id],
+    ['lw_applications', 'concept_id', 'output_ref', `event:${otherEventId}`, `event:${b1}`],
+  ]) {
+    assert.equal((await db.from(table).update({ [column]: wrong }).eq(where, fruitId)).error, null)
+    try { await reject(args) } finally {
+      assert.equal((await db.from(table).update({ [column]: original }).eq(where, fruitId)).error, null)
+    }
+  }
   await probe.reject('prepare_b1_fruit_turn', { ...scoped, eventId: otherEventId, question: '不是 B1' }, runtimeSession)
   await probe.reject('prepare_b1_fruit_turn', { ...scoped, question: '   ' }, runtimeSession)
   await probe.reject('prepare_b1_fruit_turn', { ...scoped, question: '长'.repeat(2001) }, runtimeSession)
   assert.equal((await db.from('lw_chat').select('id')).data.length, 4)
 })
 
-test('actual fruit questions bind to the first valid runtime session and follow-up includes matching Q&A only', async () => {
+test('renamed canonical fruit binds to the first valid runtime session and follow-up includes matching Q&A only', async () => {
+  const renamedTitle = '保存后为什么队友读不到这条记录？'
+  assert.equal((await db.from('lw_concepts').update({ title: renamedTitle }).eq('id', fruitId)).error, null)
   const firstQuestion = '  这颗果子的哪条证据是当时的，哪条是后来的？  '
   const first = await probe.call('prepare_b1_fruit_turn', { ...scoped, question: firstQuestion }, runtimeSession)
   const { context, args } = unpack(first)
@@ -271,7 +282,7 @@ test('actual fruit questions bind to the first valid runtime session and follow-
     'docs/handover.md#7-比赛硬信息（2026-11-26 B1 提交与读回段落）；evidence/project-update-b1-fix.json')
   assert.doesNotMatch(context.record.retained_submission.source, /handover\.md:\d+/)
   assert.deepEqual(context.record.verifications.map(({ status }) => status), ['verified', 'verified', 'unverified', 'unverified'])
-  assert.deepEqual(context.fruit, { id: fruitId, title, application: { output_ref: `event:${b1}`, judging: 'APP-JUDGING',
+  assert.deepEqual(context.fruit, { id: fruitId, title: renamedTitle, application: { output_ref: `event:${b1}`, judging: 'APP-JUDGING',
     evidence: 'APP-EVIDENCE', consequence: 'APP-CONSEQUENCE', verify_action: 'APP-VERIFY' } })
   assert.deepEqual(context.wiki.map(({ anchor, lines }) => [anchor, lines]), [['#stdio-entry', '72–83'], ['#cloud-contract', '190–206']])
   assert.ok(context.teaching_principles)

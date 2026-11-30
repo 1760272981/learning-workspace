@@ -3,12 +3,14 @@ import type { Concept, ProjectEvent, Store, VerificationItem } from '../types'
 import { verificationFreshness } from '../types'
 import { verificationBadgeLabel } from '../../shared/model'
 import { EventChat } from './EventChat'
-import { B1NextChecks, b1FruitTitle, isB1, isConnectorEvidence } from './B1Evidence'
+import { B1NextChecks, isB1, isConnectorEvidence } from './B1Evidence'
+import { isB1Concept } from './b1-identity'
 
 interface Props {
   events: ProjectEvent[]
   initialEventId: string | null
   onBackFromEvent: () => void
+  returnToFruit?: boolean
   loading: boolean
   error: string | null
   onClearError: () => void
@@ -164,9 +166,10 @@ function TechSection({ title, hint, children }: { title: string; hint?: string; 
   )
 }
 
-function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEnabled, connectorEvent }: {
+function EventDetail({ event, onBack, returnToFruit, onAccept, concepts, onOpenConcept, chatEnabled, connectorEvent }: {
   event: ProjectEvent
   onBack: () => void
+  returnToFruit?: boolean
   onAccept: Props['onAccept']
   concepts: Concept[]
   onOpenConcept: (id: string) => void
@@ -189,7 +192,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
   }
   const b1 = isB1(event)
   const mvp = isMvpEvent(event)
-  const b1Fruit = b1 ? explanations.find(({ concept }) => concept.title === b1FruitTitle)?.concept : undefined
+  const b1Fruit = b1 ? concepts.find((concept) => isB1Concept(concept, event.project_id)) : undefined
   const verifiedItems = event.verifications.filter((v) => v.status === 'verified')
   const staleVerified = event.verifications.filter((v) => v.status === 'verified' && verificationFreshness(v, event) === 'stale')
   const outcome = event.outcome?.trim()
@@ -222,7 +225,9 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
 
   return (
     <div className="h-full overflow-y-auto px-4 sm:px-6 py-3">
-      <button onClick={onBack} className="text-xs text-leaf-700 hover:text-leaf-800 underline underline-offset-2">← 返回列表</button>
+      <button autoFocus={returnToFruit} onClick={onBack} className="text-xs text-leaf-700 hover:text-leaf-800 underline underline-offset-2">
+        {returnToFruit ? '← 返回果子' : '← 返回列表'}
+      </button>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <h3 className="font-display text-base font-semibold leading-snug text-ink">{event.task_title}</h3>
         <AcceptanceBadge event={event} />
@@ -436,7 +441,7 @@ function EventDetail({ event, onBack, onAccept, concepts, onOpenConcept, chatEna
   )
 }
 
-export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loading, error, onClearError, onRefresh, onAccept, projects, onOpenConcept, chatEnabled }: Props) {
+export function ProjectUpdates({ events, initialEventId, onBackFromEvent, returnToFruit, loading, error, onClearError, onRefresh, onAccept, projects, onOpenConcept, chatEnabled }: Props) {
   const [activeId, setActiveId] = useState(initialEventId)
   const active = events.find((e) => e.id === activeId) || null
 
@@ -449,7 +454,8 @@ export function ProjectUpdates({ events, initialEventId, onBackFromEvent, loadin
         </div>
       )}
       {active ? (
-        <EventDetail key={active.id} event={active} onBack={() => { onBackFromEvent(); setActiveId(null) }} onAccept={onAccept}
+        <EventDetail key={active.id} event={active} returnToFruit={returnToFruit}
+          onBack={() => { onBackFromEvent(); if (!returnToFruit) setActiveId(null) }} onAccept={onAccept}
           concepts={projects[active.project_id]?.concepts ?? []}
           onOpenConcept={(id) => onOpenConcept(active.project_id, id)} chatEnabled={chatEnabled}
           connectorEvent={events.find((event) => isConnectorEvidence(event) && event.project_id === active.project_id)} />

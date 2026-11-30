@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { findEvent } from '../../functions/database.ts'
+import { B1_EVENT_ID, B1_FRUIT_ID, B1_OUTPUT_REF, B1_PROJECT_ID, isB1Event, isB1FruitReference } from '../../src/components/b1-identity.ts'
 import { createFileDb, DEFAULT_LOCAL_DATA_FILE, LOCAL_OWNER } from '../../scripts/file-db.mjs'
 import { QUESTION_MAX_LENGTH, abandonChatQuestion, insertAnswer, insertQuestion, listChat } from '../../scripts/chat-store.mjs'
 
@@ -31,15 +32,10 @@ const teachingPrinciples = skillText.split(/## 解释原则\r?\n/)[1]?.split(/\r
 if (!teachingPrinciples) throw new Error('teaching_principles_missing')
 
 const B1 = Object.freeze({
-  eventId: 'c71fc2a8-70bb-8a74-b447-7d4429121f72',
-  project: 'learning-workspace',
-  taskId: 'mcp-config-guard',
-  runId: 'run-2026-11-26-1',
-  revision: 'ws-2026-11-26-b1fix',
+  project: B1_PROJECT_ID,
   provider: 'qoder-desktop',
   source: 'Qoder 桌面教学会话',
 })
-const B1_FRUIT_TITLE = '一条成功回执，只证明它实际走过的那条路'
 const B1_MAX_REQUESTS_PER_CHAT = 128
 const CONNECTOR_EVENT_ID = '0b598bd4-d672-89e2-b69d-766d34d78c41'
 const CONNECTOR_TASK_ID = 'qoder-connector-acceptance'
@@ -130,10 +126,8 @@ const WIKI_REFS = Object.freeze([
 const CITATION_IDS = Object.freeze(['B1-V1', 'B1-V2', 'B1-V3', 'B1-V4', 'B1-SUBMIT', 'WIKI-STDIO', 'WIKI-CLOUD'])
 
 async function loadB1Event() {
-  const event = await findEvent(db(), LOCAL_OWNER, B1.eventId)
-  if (!event || event.project_id !== B1.project || event.task_id !== B1.taskId
-    || event.run_id !== B1.runId || event.source_revision?.ref !== B1.revision) return null
-  return event
+  const event = await findEvent(db(), LOCAL_OWNER, B1_EVENT_ID)
+  return event && isB1Event(event) ? event : null
 }
 
 function b1Record(event) {
@@ -163,18 +157,21 @@ function b1Record(event) {
 }
 
 async function loadB1Fruit(eventId, conceptId) {
-  if (eventId !== B1.eventId) return null
+  if (eventId !== B1_EVENT_ID || conceptId !== B1_FRUIT_ID) return null
   const event = await loadB1Event()
   if (!event) return null
-  const { data: concepts, error: conceptError } = await db().from('lw_concepts').select('title')
+  const { data: concepts, error: conceptError } = await db().from('lw_concepts').select('id,project_id,title')
     .eq('id', conceptId).eq('owner_id', LOCAL_OWNER).eq('project_id', event.project_id).limit(1)
   if (conceptError || !Array.isArray(concepts)) throw new Error('database_request_failed')
-  if (concepts[0]?.title !== B1_FRUIT_TITLE) return null
+  const concept = concepts[0]
+  if (!concept) return null
   const { data: applications, error: applicationError } = await db().from('lw_applications')
     .select('output_ref,judging,evidence,consequence,verify_action')
-    .eq('concept_id', conceptId).eq('output_ref', `event:${event.id}`).limit(1)
+    .eq('concept_id', concept.id).eq('output_ref', B1_OUTPUT_REF).limit(1)
   if (applicationError || !Array.isArray(applications)) throw new Error('database_request_failed')
-  return applications.length === 1 ? { event, fruit: { id: conceptId, title: concepts[0].title, application: applications[0] } } : null
+  const application = applications[0]
+  return application && isB1FruitReference(concept.id, concept.project_id, application.output_ref)
+    ? { event, fruit: { id: concept.id, title: concept.title, application } } : null
 }
 
 async function loadConnectorEvidence() {

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { CloudError, askQuestion, bindProjectAgent, fetchAgentModels, fetchChat, retryQuestion, type AgentModel, type ChatThread } from '../api'
 import { B1CitationText, B1_DESKTOP_PROVIDER, B1_EVENT_ID } from './B1Evidence'
+import { B1_FRUIT_ID } from './b1-identity'
 import { getChatStatus } from './chat-status'
 
 const failures: Record<string, string> = {
@@ -53,7 +54,7 @@ export function EventChat({ eventId, conceptId, desktopFruit = false, open: cont
   const [models, setModels] = useState<AgentModel[] | null>(null)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const [configuring, setConfiguring] = useState(false)
-  const desktop = Boolean(desktopTicket && desktopFruit && conceptId && eventId === B1_EVENT_ID)
+  const desktop = Boolean(desktopTicket && desktopFruit && conceptId === B1_FRUIT_ID && eventId === B1_EVENT_ID)
   const [hostReady, setHostReady] = useState(false)
   const [hostCapability, setHostCapability] = useState('')
   const [hostStatus, setHostStatus] = useState('正在连接 Qoder 桌面…')

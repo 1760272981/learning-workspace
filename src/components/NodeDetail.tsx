@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type MouseEventHandler } from 'react'
 import { motion } from 'framer-motion'
 import type { Concept, MarkStatus, ProjectEvent } from '../types'
 import { isHttpUrl } from '../types'
@@ -8,6 +8,8 @@ import { EventChat } from './EventChat'
 
 interface NodeDetailProps {
   concept: Concept | null
+  projectId: string
+  onOpenSource: MouseEventHandler<HTMLElement>
   markStatus: MarkStatus | undefined
   sourceEvent?: ProjectEvent
   sourceLoading: boolean
@@ -30,7 +32,7 @@ const kindColor = {
 
 const item = { hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }
 
-export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, sourceLoaded, sourceError, connectorEvent, chatEnabled, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
+export function NodeDetail({ concept, projectId, onOpenSource, markStatus, sourceEvent, sourceLoading, sourceLoaded, sourceError, connectorEvent, chatEnabled, onClose, onMark, onVerify, onDelete }: NodeDetailProps) {
   const [askOpen, setAskOpen] = useState(() => new URLSearchParams(window.location.search).get('ask') === '1')
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [verifyText, setVerifyText] = useState('')
@@ -45,10 +47,9 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
   }
 
   const b1Event = sourceEvent && isB1(sourceEvent) ? sourceEvent : undefined
-  const b1Application = b1Event ? findB1Application(concept, b1Event.project_id) : undefined
-  const b1Fruit = Boolean(b1Event && b1Application)
+  const b1Application = findB1Application(concept, projectId)
+  const b1Fruit = Boolean(b1Application)
   const latest = b1Application ?? (sourceEvent && [...concept.applications].reverse().find((app) => app.output_ref === `event:${sourceEvent.id}`)) ?? concept.applications[concept.applications.length - 1]
-  const summary = b1Fruit ? '' : latest?.judging
   const verifications = concept.verifications || []
   const sourceCount = latest?.sources.length ?? 0
   const validSourceCount = latest?.sources.filter((source) => isHttpUrl(source.url)).length ?? 0
@@ -102,7 +103,7 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
       </motion.div>
 
       <motion.section variants={item} className="space-y-3 rounded-2xl border border-leaf-100 bg-white/80 p-3 sm:p-4" aria-label="果子概览">
-        {b1Event && b1Application ? <B1FruitLesson eventId={b1Event.id} /> : <p className="text-sm leading-relaxed text-ink">{summary || '这颗果子还没有记录判断说明。'}</p>}
+        {b1Event && b1Application ? <B1FruitLesson eventId={b1Event.id} /> : <p className="text-sm leading-relaxed text-ink">{latest?.judging || '这颗果子还没有记录判断说明。'}</p>}
         <p className="text-xs leading-relaxed text-leaf-700" role="status">{sourceStatus}</p>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {askBlockReason ? (
@@ -117,11 +118,11 @@ export function NodeDetail({ concept, markStatus, sourceEvent, sourceLoading, so
         {askBlockReason && <p role="status" className="text-sm leading-relaxed text-leaf-800">{askBlockReason}</p>}
         {!askBlockReason && sourceEvent && (
           <EventChat key={`${concept.id}:${sourceEvent.id}`} eventId={sourceEvent.id} conceptId={concept.id}
-            desktopFruit={b1Fruit} open={askOpen} onOpenChange={setAskOpen}
+            desktopFruit={Boolean(b1Event && b1Application)} open={askOpen} onOpenChange={setAskOpen}
             connectorAvailable={Boolean(connectorEvent)} />
         )}
         {sourcesOpen && hasSourceContent && (
-          b1Event && b1Application ? <B1FruitSources event={b1Event} connectorEvent={connectorEvent} /> : (
+          b1Event && b1Application ? <B1FruitSources event={b1Event} connectorEvent={connectorEvent} onOpenSource={onOpenSource} /> : (
             <div className="text-sm text-leaf-800">
               {sourceEvent && <a href={`?event=${encodeURIComponent(sourceEvent.id)}`} className="underline underline-offset-2">{sourceEvent.task_title}</a>}
               {latest?.sources.length ? <ul className="mt-1 space-y-1">{latest.sources.map((item, i) => (
